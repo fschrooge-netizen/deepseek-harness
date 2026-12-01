@@ -1,5 +1,5 @@
-import {describe,expect,it} from 'vitest'
-import {s2FailureCategory} from '../src/s2-failure-signature.ts'
+import { describe,expect,it } from 'vitest'
+import { s2FailureCategory } from '../src/s2-failure-signature.ts'
 describe('S2 repeated failure categories',()=>{
   it.each([
     ['denied: requested access to the resource is denied\n[exit code: 1]','registry-auth'],

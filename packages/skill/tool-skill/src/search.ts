@@ -11,7 +11,7 @@ function terms(value: string): string[] {
 export function searchSkills(skills: readonly SkillSummary[], query: string, excluded: ReadonlySet<string>, limit = 8): { total: number; matches: SkillSummary[] } {
   const tokens = terms(query)
   const normalized = query.trim().toLowerCase()
-  const ranked = skills.filter(skill => isModelInvocable(skill) && !excluded.has(skill.name)).map(skill => {
+  const ranked = skills.filter(skill => isModelInvocable(skill) && !excluded.has(skill.name)).map((skill) => {
     const names = new Set(terms(skill.name))
     const descriptions = new Set(terms(skill.description))
     const hints = new Set(terms(skill.whenToUse ?? ''))

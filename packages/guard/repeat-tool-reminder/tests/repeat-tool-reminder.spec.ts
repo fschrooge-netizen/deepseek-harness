@@ -566,19 +566,19 @@ describe('S2 discovery guidance (advisory only)', () => {
     expect(RepeatToolGuard.inefficientDiscovery('ffmpeg -i input.mp4 output.mp4')).toBe(false)
   })
   it('advises once without blocking distinct commands or changing their results', async () => {
-    const ctx = await harness({noProgressLimit: 6})
+    const ctx = await harness({ noProgressLimit: 6 })
     onTestFinished(async () => { await ctx.fiber.dispose() })
     let executed = 0
-    ctx.tools.register(defineContentToolFixture({name:'bash',description:'Fixture command',parameters:{command:{type:'string'}},async execute(){executed++;return [{type:'text',text:'fixture result'}]}}))
+    ctx.tools.register(defineContentToolFixture({ name:'bash',description:'Fixture command',parameters:{ command:{ type:'string' } },async execute(){executed++;return [{ type:'text',text:'fixture result' }]} }))
     const adapter=new MockAdapter([
-      toolCallResponse('d1','bash',{command:'find /home/faizel/dev -name "*.png" | head -20'}),
-      toolCallResponse('d2','bash',{command:'find /home/faizel/dev -name "*.mp3" | grep -v node_modules'}),
-      toolCallResponse('d3','bash',{command:'find /home/faizel/dev/project -maxdepth 2 -name "*.png"'}),
+      toolCallResponse('d1','bash',{ command:'find /home/faizel/dev -name "*.png" | head -20' }),
+      toolCallResponse('d2','bash',{ command:'find /home/faizel/dev -name "*.mp3" | grep -v node_modules' }),
+      toolCallResponse('d3','bash',{ command:'find /home/faizel/dev/project -maxdepth 2 -name "*.png"' }),
       textResponse('done'),
     ])
     ctx.llm.registerAdapter(['mock'],adapter)
-    const agent=await ctx.agentLoop.create(brandString<SessionId>('s2-discovery'),{provider:'mock',model:'mock'})
-    agent.followup(createUserMessage({content:[{type:'text',text:'go'}],source:{kind:'user'}}))
+    const agent=await ctx.agentLoop.create(brandString<SessionId>('s2-discovery'),{ provider:'mock',model:'mock' })
+    agent.followup(createUserMessage({ content:[{ type:'text',text:'go' }],source:{ kind:'user' } }))
     await agent.whenIdle()
     expect(executed).toBe(3)
     expect(reminders(agent).filter(x=>x.text.includes('Search efficiency:'))).toHaveLength(1)

@@ -638,9 +638,9 @@ it('recovers a long tool-bearing turn on an exact smaller coding route without r
   const home = mkdtempSync(join(tmpdir(), 's2-integrated-context-'))
   const root = join(home, '.local/state/s2-deepseek')
   mkdirSync(root, { recursive: true })
-  const lead = {provider:'s2-r0-gateway', model:'s2-free-lead'}
-  const fallback = {provider:'s2-9router-harness', model:'cf/@cf/zai-org/glm-4.7-flash'}
-  writeFileSync(join(root, 'owner-route-probes.json'), JSON.stringify({routes:[{...fallback,toolCallVerified:true,selectionVerified:true,exitCode:0,outcome:'completed',readCalls:1,toolFailures:0,verifiedAt:Date.now()/1000,requestedModels:{[fallback.provider+'/'+fallback.model]:2},reportedModels:{'@cf/zai-org/glm-4.7-flash':2}}]}))
+  const lead = { provider:'s2-r0-gateway', model:'s2-free-lead' }
+  const fallback = { provider:'s2-9router-harness', model:'cf/@cf/zai-org/glm-4.7-flash' }
+  writeFileSync(join(root, 'owner-route-probes.json'), JSON.stringify({ routes:[{ ...fallback,toolCallVerified:true,selectionVerified:true,exitCode:0,outcome:'completed',readCalls:1,toolFailures:0,verifiedAt:Date.now()/1000,requestedModels:{ [fallback.provider+'/'+fallback.model]:2 },reportedModels:{ '@cf/zai-org/glm-4.7-flash':2 } }] }))
   vi.stubEnv('HOME', home)
   const ctx = new Context()
   let executions = 0
@@ -648,41 +648,41 @@ it('recovers a long tool-bearing turn on an exact smaller coding route without r
   const requests: GenerateOptions[] = []
   const adapter = new class extends LlmAdapter {
     override resolveModel(provider:string, model:string):Promise<LlmResolvedModelInfo> {
-      return Promise.resolve({provider,id:model,name:model,context:{contextWindow:provider===lead.provider?1_000_000:32768},defaultMaxTokens:4096})
+      return Promise.resolve({ provider,id:model,name:model,context:{ contextWindow:provider===lead.provider?1_000_000:32768 },defaultMaxTokens:4096 })
     }
     override async *stream(options:GenerateOptions):AsyncIterable<StreamChunk> {
       requests.push(options)
       if (options.purpose==='compaction') throw new Error('Unexpected summarization during model-free recovery')
       if (options.provider===lead.provider && requests.length<=2) {
         const id=brandString<ToolCallId>('fixture-'+requests.length)
-        yield {type:'block-start',index:0,blockType:'tool-call'}
-        yield {type:'block-end',index:0,block:{type:'tool-call',id,name:'work',arguments:JSON.stringify({i:requests.length})}}
-        yield {type:'usage',usage:{inputTokens:requests.length===1?200:80000,outputTokens:10}}
-        yield {type:'finish',reason:{kind:'tool-calls'}}
+        yield { type:'block-start',index:0,blockType:'tool-call' }
+        yield { type:'block-end',index:0,block:{ type:'tool-call',id,name:'work',arguments:JSON.stringify({ i:requests.length }) } }
+        yield { type:'usage',usage:{ inputTokens:requests.length===1?200:80000,outputTokens:10 } }
+        yield { type:'finish',reason:{ kind:'tool-calls' } }
         return
       }
       if (options.provider===lead.provider) {
-        yield {type:'finish',reason:{kind:'error',failure:{code:'RATE_LIMIT',message:'Isolated provider outage'}}}
+        yield { type:'finish',reason:{ kind:'error',failure:{ code:'RATE_LIMIT',message:'Isolated provider outage' } } }
         return
       }
-      yield {type:'block-start',index:0,blockType:'text'}
-      yield {type:'block-end',index:0,block:{type:'text',text:'Recovered without replay'}}
-      yield {type:'finish',reason:{kind:'stop'}}
+      yield { type:'block-start',index:0,blockType:'text' }
+      yield { type:'block-end',index:0,block:{ type:'text',text:'Recovered without replay' } }
+      yield { type:'finish',reason:{ kind:'stop' } }
     }
   }()
   try {
     await mountAgentLoopTestDependencies(ctx)
-    await ctx.plugin(AgentLoop,{agents:[],s2RoutingPolicy:true})
+    await ctx.plugin(AgentLoop,{ agents:[],s2RoutingPolicy:true })
     await ctx.plugin(TokenMeter)
     ctx.llm.registerAdapter([lead.provider,fallback.provider],adapter)
-    ctx.tools.register(defineContentToolFixture({name:'work',description:'fixture work',parameters:{i:{type:'number'}},async execute(){executions++;return [{type:'text',text:executions===1?payload:'SECOND-RESULT'}]}}))
-    await ctx.plugin(ToolResultPruner,{thresholdChars:8192,headChars:4096,tailChars:1024})
-    await ctx.plugin(BasicCompactionEngine,{s2AdaptiveBudget:true,headroomTokens:1024,maxTokens:512,thresholdRatio:0.8})
+    ctx.tools.register(defineContentToolFixture({ name:'work',description:'fixture work',parameters:{ i:{ type:'number' } },async execute(){executions++;return [{ type:'text',text:executions===1?payload:'SECOND-RESULT' }]} }))
+    await ctx.plugin(ToolResultPruner,{ thresholdChars:8192,headChars:4096,tailChars:1024 })
+    await ctx.plugin(BasicCompactionEngine,{ s2AdaptiveBudget:true,headroomTokens:1024,maxTokens:512,thresholdRatio:0.8 })
     const agent=await ctx.agentLoop.create(brandString<SessionId>('s2-integrated-context'),lead)
-    agent.followup(createUserMessage({content:[{type:'text',text:'Perform both fixture steps exactly once and finish.'}],source:{kind:'user'}}))
+    agent.followup(createUserMessage({ content:[{ type:'text',text:'Perform both fixture steps exactly once and finish.' }],source:{ kind:'user' } }))
     await agent.whenIdle()
     const events=agent.session.snapshotEvents()
-    expect(events.at(-1)).toMatchObject({type:'turn/end',data:{reason:{kind:'completed'}}})
+    expect(events.at(-1)).toMatchObject({ type:'turn/end',data:{ reason:{ kind:'completed' } } })
     expect(requests.map(r=>r.provider)).toEqual([lead.provider,lead.provider,lead.provider,fallback.provider])
     expect(executions).toBe(2)
     expect(events.filter(e=>e.type==='compaction/prune')).toHaveLength(1)
@@ -694,6 +694,6 @@ it('recovers a long tool-bearing turn on an exact smaller coding route without r
     expect(final).toContain('tool result middle pruned')
     expect(final.length).toBeLessThan(payload.length/10)
     expect(events.some(e=>e.type==='tool/result' && e.data.message.content.some(b=>b.type==='text' && b.text===payload))).toBe(true)
-    console.info('Integrated context recovery receipt', JSON.stringify({originalToolResultChars:payload.length, failedRequestMessageChars:JSON.stringify(requests[2]?.messages).length, fallbackRequestMessageChars:final.length, executedTools:executions, replayedTools:executions-2, summaries:0}))
-  } finally {await ctx.fiber.dispose();vi.unstubAllEnvs();rmSync(home,{recursive:true,force:true})}
+    console.info('Integrated context recovery receipt', JSON.stringify({ originalToolResultChars:payload.length, failedRequestMessageChars:JSON.stringify(requests[2]?.messages).length, fallbackRequestMessageChars:final.length, executedTools:executions, replayedTools:executions-2, summaries:0 }))
+  } finally {await ctx.fiber.dispose();vi.unstubAllEnvs();rmSync(home,{ recursive:true,force:true })}
 })

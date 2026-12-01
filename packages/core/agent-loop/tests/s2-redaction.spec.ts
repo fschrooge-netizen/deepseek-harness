@@ -1,5 +1,5 @@
-import {describe,expect,it} from 'vitest'
-import {containsS2Secret,redactS2Text} from '../src/s2-redaction.ts'
+import { describe,expect,it } from 'vitest'
+import { containsS2Secret,redactS2Text } from '../src/s2-redaction.ts'
 describe('S2 text redaction',()=>{
   it.each([
     'Authorization: Bearer fixture.abcdefghijklmnop',
@@ -10,7 +10,7 @@ describe('S2 text redaction',()=>{
     'ghp_'+'a'.repeat(36),
     'github_pat_'+'b'.repeat(40),
     'sk-proj-'+'c'.repeat(30),
-  ])('redacts synthetic case %#',value=>{
+  ])('redacts synthetic case %#',(value)=>{
     expect(containsS2Secret(value)).toBe(true)
     expect(redactS2Text(value)).not.toContain('fixture')
     expect(redactS2Text(value)).toContain('[REDACTED]')

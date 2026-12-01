@@ -2083,6 +2083,6 @@ describe('S2 progress-aware output recovery', () => {
     send(agent, 'go')
     await idle
     expect(adapter.requests).toHaveLength(5)
-    expect(agent.session.snapshotEvents().findLast(e => e.type === 'turn/end')?.data).toMatchObject({reason:{kind:'max-tokens'}})
+    expect(agent.session.snapshotEvents().findLast(e => e.type === 'turn/end')?.data).toMatchObject({ reason:{ kind:'max-tokens' } })
   })
 })

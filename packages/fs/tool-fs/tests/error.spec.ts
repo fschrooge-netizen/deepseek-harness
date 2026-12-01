@@ -31,7 +31,7 @@ describe('remediateFsError', () => {
     expect(remedied.map(error => error.cause)).toEqual(sources)
   })
 
-  it.each(['FS_EDIT_NOT_FOUND', 'FS_AMBIGUOUS_EDIT'] as const)('provides targeted recovery for %s', code => {
+  it.each(['FS_EDIT_NOT_FOUND', 'FS_AMBIGUOUS_EDIT'] as const)('provides targeted recovery for %s', (code) => {
     const original = new FsError('literal match failed', code)
     const result = remediateFsError(original, 'x')
     expect(result.code).toBe(code)

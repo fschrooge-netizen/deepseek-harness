@@ -363,7 +363,7 @@ export class BasicCompactionEngine extends CompactionEngine {
       const prefixTokens = input.messages.reduce((sum,m) => sum+this.ctx.tokenMeter.estimateMessage(m),0)
       const minContextTokens = Math.ceil((prefixTokens + JSON.stringify(input.tools ?? []).length/2)*1.15)+8192+maxTokens
       const alternate = await agentEvents(this.ctx,agent).waterfall('agent/s2-summary-route',
-        {failed:summaryRoute,failure:error.failure,minContextTokens,signal:abort}, () => Promise.resolve(undefined))
+        { failed:summaryRoute,failure:error.failure,minContextTokens,signal:abort }, () => Promise.resolve(undefined))
       abort.throwIfAborted()
       if (!alternate || (alternate.provider===summaryRoute.provider && alternate.model===summaryRoute.model)) throw error
       const info = await this.ctx.llm.resolveModelInfo(alternate.provider,alternate.model,abort)
@@ -371,7 +371,7 @@ export class BasicCompactionEngine extends CompactionEngine {
       const cap = adaptiveSummaryTokens(config.maxTokens,info.defaultMaxTokens,historyTokens)
       if (minContextTokens-maxTokens+cap>info.context.contextWindow) throw error
       this.ctx.logger.info('S2 summary recovery: switching to a verified independent route')
-      return summarizeWithLlm(this.ctx,{...config,maxTokens:cap},input,agent,alternate,abort)
+      return summarizeWithLlm(this.ctx,{ ...config,maxTokens:cap },input,agent,alternate,abort)
     }
   }
 

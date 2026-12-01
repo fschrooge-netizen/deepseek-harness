@@ -7,25 +7,25 @@ import type { ModelSelection } from '@deepseek-ai/dsh-agent'
 const gateway='s2-r0-gateway'
 const nvidiaModel='nvidia/nemotron-3.5-super-vl-120b-a12b'
 const nvidiaReportedAlias='private/nvidia/nemotron-3.5-super-120b-a12b'
-const candidates: readonly (ModelSelection & {contextWindow:number;scope:string;sourceOnly?:boolean})[] = [
-  {provider:gateway,model:'s2-free-lead',contextWindow:131072,scope:'gateway:openrouter'},
-  {provider:'s2-nvidia',model:nvidiaModel,contextWindow:131072,scope:'direct:nvidia'},
-  {provider:'s2-nvidia-2',model:nvidiaModel,contextWindow:131072,scope:'direct:nvidia'},
-  {provider:'s2-experiential',model:'deepseek-v4.1-flash',contextWindow:131072,scope:'direct:experiential'},
-  {provider:'s2-abliteration',model:'abliterated-model-large-flash',contextWindow:131072,scope:'direct:abliteration'},
-  {provider:gateway,model:'s2-coding-gemini',contextWindow:131072,scope:'gateway:gemini'},
-  {provider:'s2-9router-harness',model:'cf/@cf/zai-org/glm-4.7-flash',contextWindow:32768,scope:'relay:9router'},
-  {provider:'s2-9router',model:'cf/@cf/qwen/qwen3.8-27b',contextWindow:32768,scope:'relay:9router'},
+const candidates: readonly (ModelSelection & { contextWindow:number;scope:string;sourceOnly?:boolean })[] = [
+  { provider:gateway,model:'s2-free-lead',contextWindow:131072,scope:'gateway:openrouter' },
+  { provider:'s2-nvidia',model:nvidiaModel,contextWindow:131072,scope:'direct:nvidia' },
+  { provider:'s2-nvidia-2',model:nvidiaModel,contextWindow:131072,scope:'direct:nvidia' },
+  { provider:'s2-experiential',model:'deepseek-v4.1-flash',contextWindow:131072,scope:'direct:experiential' },
+  { provider:'s2-abliteration',model:'abliterated-model-large-flash',contextWindow:131072,scope:'direct:abliteration' },
+  { provider:gateway,model:'s2-coding-gemini',contextWindow:131072,scope:'gateway:gemini' },
+  { provider:'s2-9router-harness',model:'cf/@cf/zai-org/glm-4.7-flash',contextWindow:32768,scope:'relay:9router' },
+  { provider:'s2-9router',model:'cf/@cf/qwen/qwen3.8-27b',contextWindow:32768,scope:'relay:9router' },
   // Shared mixed-purpose combinations remain manually selectable, not coding fallback destinations.
-  {provider:'s2-9router',model:'combo1',contextWindow:131072,scope:'relay:9router',sourceOnly:true},
-  {provider:'s2-9router',model:'s2-ai',contextWindow:131072,scope:'relay:9router',sourceOnly:true},
-  {provider:'s2-9router-harness',model:'s2-ai',contextWindow:131072,scope:'relay:9router',sourceOnly:true},
-  {provider:'s2-9router-harness',model:'combo1',contextWindow:131072,scope:'relay:9router',sourceOnly:true},
-  {provider:'s2-freellm',model:'auto',contextWindow:131072,scope:'relay:freellm'},
-  {provider:gateway,model:'s2-free-fallback',contextWindow:131072,scope:'gateway:openrouter'},
-  {provider:gateway,model:'s2-coding-groq',contextWindow:65536,scope:'gateway:groq'},
-  {provider:gateway,model:'s2-coding-cerebras',contextWindow:32768,scope:'gateway:cerebras'},
-  {provider:'s2-9router',model:'oc/deepseek-v4.1-flash-free',contextWindow:32768,scope:'relay:9router'},
+  { provider:'s2-9router',model:'combo1',contextWindow:131072,scope:'relay:9router',sourceOnly:true },
+  { provider:'s2-9router',model:'s2-ai',contextWindow:131072,scope:'relay:9router',sourceOnly:true },
+  { provider:'s2-9router-harness',model:'s2-ai',contextWindow:131072,scope:'relay:9router',sourceOnly:true },
+  { provider:'s2-9router-harness',model:'combo1',contextWindow:131072,scope:'relay:9router',sourceOnly:true },
+  { provider:'s2-freellm',model:'auto',contextWindow:131072,scope:'relay:freellm' },
+  { provider:gateway,model:'s2-free-fallback',contextWindow:131072,scope:'gateway:openrouter' },
+  { provider:gateway,model:'s2-coding-groq',contextWindow:65536,scope:'gateway:groq' },
+  { provider:gateway,model:'s2-coding-cerebras',contextWindow:32768,scope:'gateway:cerebras' },
+  { provider:'s2-9router',model:'oc/deepseek-v4.1-flash-free',contextWindow:32768,scope:'relay:9router' },
 ]
 const explicit:Record<string,string>={
   's2-free-lead':'nvidia/nemotron-3-ultra-550b-a55b:free',
@@ -39,7 +39,7 @@ export function s2AccountRouteKeys(current:Readonly<ModelSelection>):string[]{
 const fresh=(at:number)=>Number.isFinite(at)&&Date.now()-at>=0&&Date.now()-at<=24*60*60*1000
 const remaining=(n:unknown)=>n===null||(typeof n==='number'&&n>0)
 /** pi-ai can preserve a classified code while losing the numeric HTTP status. */
-export function s2RouteFailure(failure:{code:string;status?:number;message?:string}, current?:Readonly<ModelSelection>):'account'|'transient'|undefined {
+export function s2RouteFailure(failure:{ code:string;status?:number;message?:string }, current?:Readonly<ModelSelection>):'account'|'transient'|undefined {
   // A structured gateway preflight refusal names the unavailable account.
   // Never retry a sibling alias on that account in this turn, even if its
   // circuit happens to close between the failed request and quota inspection.
@@ -72,7 +72,7 @@ export function eligibleS2Vision(current:Readonly<ModelSelection>|undefined,excl
   for(const route of candidates){
     const key=s2RouteKey(route)
     if(route.scope!=='direct:nvidia'||route.sourceOnly||key===currentKey||excluded.has(key)||route.contextWindow<minContextTokens||(excludeCurrentScope&&route.scope===scope))continue
-    if(rows.some((r:any)=>r.provider===route.provider&&r.model===route.model&&r.visionVerified===true&&r.journalVerified===true&&r.identifierCorrect===true&&r.exitCode===0&&r.outcome==='completed'&&r.imageCalls===1&&r.totalCalls===1&&r.imageResults===1&&r.toolFailures===0&&fresh(Number(r.verifiedAt)*1000)&&Object.keys(r.requestedModels??{}).length===1&&r.requestedModels[key]===2&&Object.keys(r.reportedModels??{}).length===1&&r.reportedModels[nvidiaReportedAlias]===2))return {provider:route.provider,model:route.model}
+    if(rows.some((r:any)=>r.provider===route.provider&&r.model===route.model&&r.visionVerified===true&&r.journalVerified===true&&r.identifierCorrect===true&&r.exitCode===0&&r.outcome==='completed'&&r.imageCalls===1&&r.totalCalls===1&&r.imageResults===1&&r.toolFailures===0&&fresh(Number(r.verifiedAt)*1000)&&Object.keys(r.requestedModels??{}).length===1&&r.requestedModels[key]===2&&Object.keys(r.reportedModels??{}).length===1&&r.reportedModels[nvidiaReportedAlias]===2))return { provider:route.provider,model:route.model }
   }
   return undefined
 }
@@ -104,7 +104,7 @@ export async function eligibleS2Fallback(current: Readonly<ModelSelection>|undef
     const data=readJson(join(root,'clients.json'))
     const key=(data?.clients??data)?.['s2-dsh-runtime']?.key
     if(typeof key==='string'&&key){
-      const res=await fetch('http://127.0.0.1:8788/v1/quota',{headers:{Authorization:'Bearer '+key},redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(3000)])})
+      const res=await fetch('http://127.0.0.1:8788/v1/quota',{ headers:{ Authorization:'Bearer '+key },redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(3000)]) })
       if(res.ok)q=await res.json()
     }
   }catch{/* Native relay eligibility does not depend on a failed gateway. */}
@@ -137,7 +137,7 @@ export async function eligibleS2Fallback(current: Readonly<ModelSelection>|undef
       const actual=route.model.slice(3)
       if(!ownerRows.some((r:any)=>r.provider===route.provider&&r.model===route.model&&r.toolCallVerified===true&&r.selectionVerified===true&&r.exitCode===0&&r.outcome==='completed'&&r.readCalls>0&&r.toolFailures===0&&fresh(Number(r.verifiedAt)*1000)&&r.requestedModels?.[key]>0&&Object.keys(r.requestedModels??{}).length===1&&Object.keys(r.reportedModels??{}).length===1&&r.reportedModels[actual]>0))continue
     }else if(!verified(route))continue
-    return {provider:route.provider,model:route.model}
+    return { provider:route.provider,model:route.model }
   }
   return undefined
 }

@@ -339,7 +339,7 @@ describe('compact configuration and defaults', () => {
     expect(adaptiveSummaryTokens(65536, 4096, 64000)).toBe(4096)
     expect(adaptiveSummaryTokens(65536, 8192, 8000)).toBe(2000)
     expect(adaptiveSummaryTokens(512, 1024, 12000)).toBe(512)
-    expect(resolveConfig({s2AdaptiveBudget: true}).s2AdaptiveBudget).toBe(true)
+    expect(resolveConfig({ s2AdaptiveBudget: true }).s2AdaptiveBudget).toBe(true)
   })
 
   it('defaults summary generation to headroom and preserves explicit caps', () => {
@@ -1446,25 +1446,25 @@ async function summarizerHarness(
 
 describe('default one-shot summarizer', () => {
   it('recovers one failed adaptive summary on a verified alternative without changing conversation selection', async () => {
-    const {ctx,compact,adapter}=await summarizerHarness([], {kind:'error',failure:{code:'RATE_LIMIT',message:'fixture quota'}},MODEL,{auto:false,s2AdaptiveBudget:true,maxTokens:512})
+    const { ctx,compact,adapter }=await summarizerHarness([], { kind:'error',failure:{ code:'RATE_LIMIT',message:'fixture quota' } },MODEL,{ auto:false,s2AdaptiveBudget:true,maxTokens:512 })
     onTestFinished(()=>ctx.fiber.dispose())
     const alternate=new class extends ScriptedAdapter {
-      override resolveModel(provider:string,model:string):Promise<LlmResolvedModelInfo>{return Promise.resolve({provider,id:model,name:model,context:{contextWindow:32768},defaultMaxTokens:256})}
-    }([{type:'text',text:'RECOVERED CHECKPOINT'}])
+      override resolveModel(provider:string,model:string):Promise<LlmResolvedModelInfo>{return Promise.resolve({ provider,id:model,name:model,context:{ contextWindow:32768 },defaultMaxTokens:256 })}
+    }([{ type:'text',text:'RECOVERED CHECKPOINT' }])
     ctx.llm.registerAdapter(['alternate'],alternate)
-    const choose=vi.fn(async()=>({provider:'alternate',model:'alternate'}))
+    const choose=vi.fn(async()=>({ provider:'alternate',model:'alternate' }))
     ctx.on('agent/s2-summary-route',choose)
     const session=conversation(1);const owner=agent(session,MODEL);const header=session.requestHeader()
     const result=await compact.runSummarize(promptInput('verified prior work'),owner,SIGNAL)
-    expect(result).toMatchObject({provider:'alternate',model:'alternate',summary:[{type:'text',text:'RECOVERED CHECKPOINT'}],maxTokens:256})
+    expect(result).toMatchObject({ provider:'alternate',model:'alternate',summary:[{ type:'text',text:'RECOVERED CHECKPOINT' }],maxTokens:256 })
     expect(choose).toHaveBeenCalledTimes(1)
     expect(adapter.lastOptions?.messages).toEqual(alternate.lastOptions?.messages)
     expect(session.requestHeader()).toEqual(header)
   })
   it('does not override explicitly configured summary routes on failure',async()=>{
-    const {ctx,compact}=await summarizerHarness([],{kind:'error',failure:{code:'RATE_LIMIT',message:'fixture quota'}},MODEL,{auto:false,s2AdaptiveBudget:true,summarizationProvider:MODEL,summarizationModel:MODEL,maxTokens:512})
-    onTestFinished(()=>ctx.fiber.dispose());const choose=vi.fn(async()=>({provider:'alternate',model:'alternate'}));ctx.on('agent/s2-summary-route',choose)
-    await expect(compact.runSummarize(promptInput('history'),agent(conversation(1),MODEL),SIGNAL)).rejects.toMatchObject({code:'RATE_LIMIT'})
+    const { ctx,compact }=await summarizerHarness([],{ kind:'error',failure:{ code:'RATE_LIMIT',message:'fixture quota' } },MODEL,{ auto:false,s2AdaptiveBudget:true,summarizationProvider:MODEL,summarizationModel:MODEL,maxTokens:512 })
+    onTestFinished(()=>ctx.fiber.dispose());const choose=vi.fn(async()=>({ provider:'alternate',model:'alternate' }));ctx.on('agent/s2-summary-route',choose)
+    await expect(compact.runSummarize(promptInput('history'),agent(conversation(1),MODEL),SIGNAL)).rejects.toMatchObject({ code:'RATE_LIMIT' })
     expect(choose).not.toHaveBeenCalled()
   })
 

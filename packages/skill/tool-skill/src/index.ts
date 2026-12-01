@@ -181,37 +181,37 @@ export function apply(ctx: Context, config: Config = {}): void {
   ctx.tools.register(skillTool)
 
   const skillSearchTool = config.enableSkillSearch ? defineTool({
-      name: 'skill_search',
-      description: 'Find relevant available skills by task keywords, especially when catalog hints are abbreviated or no clear match is apparent. Use returned exact names with the skill tool to load full instructions.',
-      parameters: {
-        query: { type: 'string', required: true, description: 'Task or exact skill name.' },
-      },
-      output: {
-        schema: {
-          type: 'object', additionalProperties: false,
-          properties: {
-            total: { type: 'number', required: true },
-            matches: { type: 'array', required: true, items: {
-              type: 'object', additionalProperties: false,
-              properties: { name: { type: 'string', required: true }, description: { type: 'string', required: true } },
-            } },
-          },
+    name: 'skill_search',
+    description: 'Find relevant available skills by task keywords, especially when catalog hints are abbreviated or no clear match is apparent. Use returned exact names with the skill tool to load full instructions.',
+    parameters: {
+      query: { type: 'string', required: true, description: 'Task or exact skill name.' },
+    },
+    output: {
+      schema: {
+        type: 'object', additionalProperties: false,
+        properties: {
+          total: { type: 'number', required: true },
+          matches: { type: 'array', required: true, items: {
+            type: 'object', additionalProperties: false,
+            properties: { name: { type: 'string', required: true }, description: { type: 'string', required: true } },
+          } },
         },
-        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
       },
-      async execute(args, exec) {
-        if (!args.query.trim()) throw new ToolArgsError(['query must not be empty'])
-        if (ctx.tools.get(skillTool.name, exec.agent) !== skillTool) throw new ToolArgsError(['skill loader is not available in this scope'])
-        const cwd = exec.agent === undefined ? undefined : await ctx.workingDirectory.ensure(exec.agent, exec.signal)
-        const skills = await ctx.skills.list({ cwd, signal: exec.signal, scope: exec.agent })
-        exec.signal.throwIfAborted()
-        const result = searchSkills(skills, args.query, excludedSkills)
-        return { total: result.total, matches: result.matches.map(skill => ({ name: skill.name, description: catalogDescription(skill.description, catalogDescriptionMaxLength) })) }
-      },
-      presentCall(args) {
-        return { card: 'generic', title: 'Search skills', kind: 'read', rawInput: args.query }
-      },
-    }) : undefined
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+    },
+    async execute(args, exec) {
+      if (!args.query.trim()) throw new ToolArgsError(['query must not be empty'])
+      if (ctx.tools.get(skillTool.name, exec.agent) !== skillTool) throw new ToolArgsError(['skill loader is not available in this scope'])
+      const cwd = exec.agent === undefined ? undefined : await ctx.workingDirectory.ensure(exec.agent, exec.signal)
+      const skills = await ctx.skills.list({ cwd, signal: exec.signal, scope: exec.agent })
+      exec.signal.throwIfAborted()
+      const result = searchSkills(skills, args.query, excludedSkills)
+      return { total: result.total, matches: result.matches.map(skill => ({ name: skill.name, description: catalogDescription(skill.description, catalogDescriptionMaxLength) })) }
+    },
+    presentCall(args) {
+      return { card: 'generic', title: 'Search skills', kind: 'read', rawInput: args.query }
+    },
+  }) : undefined
   if (skillSearchTool !== undefined) ctx.tools.register(skillSearchTool)
 
   // User-explicit skill invocation: a claimed user message whose first line

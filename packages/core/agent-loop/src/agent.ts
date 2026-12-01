@@ -320,7 +320,7 @@ export class ReactLoopAgent implements Agent {
             if(info.inputModalities?.includes('image')&&info.context&&info.context.contextWindow>=floor){this.model.select(route);selection=this.model.current()??selection}
           }
           if(selection.provider===current.provider&&selection.model===current.id){
-            claimed.push(createUserMessage({content:[{type:'text',text:'S2: No verified compatible image route is currently available. Do not claim to have inspected the attached pixels; explain the limitation if image input is unavailable.'}],source:{kind:'s2-model-failover',form:'notice',summary:'Image route unavailable'}}))
+            claimed.push(createUserMessage({ content:[{ type:'text',text:'S2: No verified compatible image route is currently available. Do not claim to have inspected the attached pixels; explain the limitation if image input is unavailable.' }],source:{ kind:'s2-model-failover',form:'notice',summary:'Image route unavailable' } }))
           }
         }
       }catch(error:unknown){signal.throwIfAborted();this.loopCtx.logger.warn('S2 image route lookup failed; retaining current selection')}
@@ -427,7 +427,7 @@ export class ReactLoopAgent implements Agent {
       attemptedRoutes.add(s2RouteKey(fallback))
       this.steer(createUserMessage({
         content: [{ type: 'text', text: 'S2 switched to the verified free fallback because '+reason+'. Continue from committed tool results; do not repeat completed actions. Use a different approach and verify the result.' }],
-        source: {kind:'s2-model-failover',form:'notice',summary:'Verified R0 model fallback'},
+        source: { kind:'s2-model-failover',form:'notice',summary:'Verified R0 model fallback' },
       }))
       return true
     }
