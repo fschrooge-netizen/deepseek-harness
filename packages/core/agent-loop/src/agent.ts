@@ -323,7 +323,7 @@ export class ReactLoopAgent implements Agent {
             claimed.push(createUserMessage({ content:[{ type:'text',text:'S2: No verified compatible image route is currently available. Do not claim to have inspected the attached pixels; explain the limitation if image input is unavailable.' }],source:{ kind:'s2-model-failover',form:'notice',summary:'Image route unavailable' } }))
           }
         }
-      }catch(error:unknown){signal.throwIfAborted();this.loopCtx.logger.warn('S2 image route lookup failed; retaining current selection')}
+      }catch(_error:unknown){signal.throwIfAborted();this.loopCtx.logger.warn('S2 image route lookup failed; retaining current selection')}
     }
     // Only initialize a new task, never overwrite an explicit or resumed choice.
     const mode = this.loopCtx.agentLoop.config.s2ReasoningMode
@@ -339,7 +339,7 @@ export class ReactLoopAgent implements Agent {
           const effort = mode === 'quick' ? efforts?.[0] : efforts?.at(-1)
           if (effort !== undefined) this.model.select({ ...current, reasoningEffort: effort.id })
         }
-      } catch (error: unknown) {
+      } catch (_error: unknown) {
         signal.throwIfAborted()
         this.loopCtx.logger.warn('S2 initial reasoning capability lookup failed; retaining configured effort')
       }

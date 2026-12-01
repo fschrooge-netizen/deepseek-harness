@@ -526,3 +526,6 @@ Native journal audit of session-d926c2f6-3696-4dc6-b028-f8f6fc74baa1: completed 
 <!-- DSH-POST-REPAIR-LOCAL-ACTIVATION-20261130 -->
 
 Native local-ready build dashboard-20261130-post-repair-activation; exact source/artifact identity matched, actual Web 13/13 and actual two-turn goal fixture 9/9. Missing revision safe rejection and correct retry, unfinished todo persistence and original Ilmun checklist preservation verified. Existing sessions byte-identical and local preview/worker restored; release hold retained. [Activation evidence](POST-REPAIR-RUNTIME-ACTIVATION-2026-11-30.md). No credential changes, project deployment or comparable full-project benchmark.
+
+## 2026-12-01 | Native model picker and bounded service recovery
+Verified the actual authenticated local Web catalogue and desktop dropdown: 12 groups, 68 rows, 24 Our Free Model rows. Recovered the local preview and installed the versioned restart/readiness drop-in; actual listener readiness PASS. Repaired staged-style lint errors in existing S2 code without disabling lint rules: 0 errors, 10 warnings; targeted Vitest 285/285 across nine suites. Full typecheck, new build receipt, inference/tool acceptance and controlled crash test tracked separately. See MASTER-PLAN.md.

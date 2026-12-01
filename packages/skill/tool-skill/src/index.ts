@@ -206,7 +206,11 @@ export function apply(ctx: Context, config: Config = {}): void {
       const skills = await ctx.skills.list({ cwd, signal: exec.signal, scope: exec.agent })
       exec.signal.throwIfAborted()
       const result = searchSkills(skills, args.query, excludedSkills)
-      return { total: result.total, matches: result.matches.map(skill => ({ name: skill.name, description: catalogDescription(skill.description, catalogDescriptionMaxLength) })) }
+      return {
+        total: result.total,
+        matches: result.matches.map(skill => ({ name: skill.name,
+          description: catalogDescription(skill.description, catalogDescriptionMaxLength) })),
+      }
     },
     presentCall(args) {
       return { card: 'generic', title: 'Search skills', kind: 'read', rawInput: args.query }
@@ -278,7 +282,8 @@ export function apply(ctx: Context, config: Config = {}): void {
     signal.throwIfAborted()
     const skills = snapshot.skills.filter(skill => isModelInvocable(skill) && !excludedSkills.has(skill.name))
     const searchVisible = skillSearchTool !== undefined && ctx.tools.get(skillSearchTool.name, agent) === skillSearchTool
-    const descriptionLimit = config.compactCatalog && searchVisible ? Math.min(72, catalogDescriptionMaxLength) : catalogDescriptionMaxLength
+    const descriptionLimit = config.compactCatalog && searchVisible
+      ? Math.min(72, catalogDescriptionMaxLength) : catalogDescriptionMaxLength
     const entries = catalogSourceEntries(skills, descriptionLimit)
     const incomplete = !snapshot.complete
     const digest = digestCatalogEntries(entries, incomplete)

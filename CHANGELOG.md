@@ -2,6 +2,12 @@
 
 Git history below records source commits, NOT releases or live deployments.
 
+## 2026-12-01 | S2 development candidate
+
+- Add bounded local Harness service crash recovery and startup readiness verification.
+- Verify native Our Free Model catalogue and desktop picker; no duplicate provider registration.
+- Resolve staged-style lint errors in S2 routing, recovery, compaction, redaction and skill code. Focused regressions: 285 passed; full release acceptance remains separate.
+
 ## Source history sync 2026-10-12 15:28:37 SAST
 
 - 2026-09-10 89743f33b2ff94d56240898c16ac4f3263c766f6 docs(i18n): polish reviewed README terminology

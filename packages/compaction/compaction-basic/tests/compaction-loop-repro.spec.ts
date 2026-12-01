@@ -648,7 +648,8 @@ it('recovers a long tool-bearing turn on an exact smaller coding route without r
   const requests: GenerateOptions[] = []
   const adapter = new class extends LlmAdapter {
     override resolveModel(provider:string, model:string):Promise<LlmResolvedModelInfo> {
-      return Promise.resolve({ provider,id:model,name:model,context:{ contextWindow:provider===lead.provider?1_000_000:32768 },defaultMaxTokens:4096 })
+      return Promise.resolve({ provider,id:model,name:model,
+        context:{ contextWindow:provider===lead.provider?1_000_000:32768 },defaultMaxTokens:4096 })
     }
     override async *stream(options:GenerateOptions):AsyncIterable<StreamChunk> {
       requests.push(options)

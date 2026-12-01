@@ -53,7 +53,7 @@ export function parseToolCallFromText(text: string): ToolCallParseResult {
         rawText: toolCallMatch[0],
         isIncomplete: true,
       },
-      remainder: text.slice(toolCallMatch.index! + toolCallMatch[0].length).trim(),
+      remainder: text.slice((toolCallMatch.index ?? 0) + toolCallMatch[0].length).trim(),
     }
   }
 
@@ -67,7 +67,7 @@ export function parseToolCallFromText(text: string): ToolCallParseResult {
           rawText: toolCallMatch[0],
           isIncomplete: false,
         },
-        remainder: text.slice(toolCallMatch.index! + toolCallMatch[0].length).trim(),
+        remainder: text.slice((toolCallMatch.index ?? 0) + toolCallMatch[0].length).trim(),
       }
     }
 
@@ -78,7 +78,7 @@ export function parseToolCallFromText(text: string): ToolCallParseResult {
         name: parsed.name,
         args: (parsed.arguments as Record<string, unknown>) ?? {},
       },
-      remainder: text.slice(toolCallMatch.index! + toolCallMatch[0].length).trim(),
+      remainder: text.slice((toolCallMatch.index ?? 0) + toolCallMatch[0].length).trim(),
     }
   } catch {
     return {
@@ -87,7 +87,7 @@ export function parseToolCallFromText(text: string): ToolCallParseResult {
         rawText: toolCallMatch[0],
         isIncomplete: hasUnclosedJson(jsonMatch[1]),
       },
-      remainder: text.slice(toolCallMatch.index! + toolCallMatch[0].length).trim(),
+      remainder: text.slice((toolCallMatch.index ?? 0) + toolCallMatch[0].length).trim(),
     }
   }
 }

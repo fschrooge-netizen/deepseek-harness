@@ -71,9 +71,9 @@ function localDelay(config: ResolvedRetryPolicy, retry: number, random: () => nu
 export function s2GatewayPreflightUnavailable(provider: string, failure: LlmFailure): boolean {
   if (provider !== 's2-r0-gateway' || !['SERVER', 'RATE_LIMIT'].includes(failure.code)) return false
   const match = /^(?:503|429) (\{[\s\S]*\})$/.exec(failure.message.trim())
-  if (!match) return false
+  if (!match?.[1]) return false
   try {
-    const detail = JSON.parse(match[1]!).detail
+    const detail = JSON.parse(match[1]).detail
     return detail?.message === 'No configured AI provider is currently available.'
       && Array.isArray(detail.upstream_failures) && detail.upstream_failures.length === 0
       && Array.isArray(detail.attempts) && detail.attempts.length > 0

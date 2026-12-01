@@ -213,7 +213,10 @@ export function apply(ctx: Context, config: Config): void {
     const count = previous?.digest === fingerprint ? previous.count + 1 : 1
     history.delete(key)
     history.set(key, { digest: fingerprint, count })
-    if (history.size > 256) history.delete(history.keys().next().value!)
+    if (history.size > 256) {
+      const oldest = history.keys().next().value
+      if (oldest !== undefined) history.delete(oldest)
+    }
     if (count < noProgressLimit) return false
     stopped.set(agent, routeKey(agent))
     return true
@@ -276,7 +279,10 @@ export function apply(ctx: Context, config: Config): void {
       }
     }
     if (!reminder && !advice) return downstream
-    return { ...downstream, additionalContexts: [ ...(reminder ? [reminder] : []), ...(advice ? [advice] : []), ...downstream.additionalContexts ?? [] ] }
+    return {
+      ...downstream,
+      additionalContexts: [ ...(reminder ? [reminder] : []), ...(advice ? [advice] : []), ...downstream.additionalContexts ?? [] ],
+    }
   })
 
   // A user interjection changes the context; repetition across it is not a

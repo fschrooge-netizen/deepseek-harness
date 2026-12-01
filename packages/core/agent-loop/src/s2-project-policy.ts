@@ -45,9 +45,12 @@ function bankForSession(session: Session): string | undefined {
   const cwd = (change?.data as { cwd?:unknown }|undefined)?.cwd
   return bankForDirectory(typeof cwd === 'string' ? cwd : session.header.cwd)
 }
-const legacyLooksSecret = (s: string) => /-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:api[_ -]?key|password|secret|token) *[:=] *[^ ]{16,}|sk-[A-Za-z0-9_-]{20,}/i.test(s)
+const legacyLooksSecret = (s: string) =>
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:api[_ -]?key|password|secret|token) *[:=] *[^ ]{16,}|sk-[a-z0-9_-]{20,}/i.test(s)
 const looksSecret = (s: string) => containsS2Secret(s) || legacyLooksSecret(s)
-async function api(bank: string, route: string, signal: AbortSignal, body?: unknown): Promise<{ status: number; data: Record<string, unknown> }> {
+async function api(
+  bank: string, route: string, signal: AbortSignal, body?: unknown,
+): Promise<{ status: number; data: Record<string, unknown> }> {
   const key = readFileSync(join(homedir(), '.config/s2/hindsight/api.key'), 'utf8').trim()
   if (!key) throw Error('Hindsight credential unavailable')
   const res = await fetch('http://127.0.0.1:18890/v1/default/banks/'+encodeURIComponent(bank)+route, {
@@ -80,7 +83,8 @@ export function turnReceipt(events: readonly SessionEvent[], turn: number) {
   const models: Record<string,number> = Object.create(null)
   const requestedModels: Record<string,number> = Object.create(null)
   const seen = new Set<string>()
-  let calls=0, repeats=0, failures=0, messages=0, withUsage=0, reportedTotals=0, reportedTotalTokens=0, inputTokens=0, outputTokens=0, cacheReadTokens=0, cacheWriteTokens=0, truncations=0
+  let calls=0, repeats=0, failures=0, messages=0, withUsage=0, reportedTotals=0, reportedTotalTokens=0
+  let inputTokens=0, outputTokens=0, cacheReadTokens=0, cacheWriteTokens=0, truncations=0
   for (const e of relevant) {
     counts[e.type]=(counts[e.type]??0)+1
     if (e.type === 'assistant/message') {
@@ -110,7 +114,8 @@ export function turnReceipt(events: readonly SessionEvent[], turn: number) {
   }
   return { turn, outcome:end?.data.reason.kind??'unknown', wallMs:start&&end?end.time-start.time:null,
     counts, calls, exactRepeatedCalls:repeats, failures, messages, requestedModels, reportedModels:models,
-    usage:{ withUsage,reportedTotals,reportedTotalTokens,inputTokens,outputTokens,cacheReadTokens,cacheWriteTokens },truncatedTurn:truncations>0,costZar:null }
+    usage:{ withUsage,reportedTotals,reportedTotalTokens,inputTokens,outputTokens,cacheReadTokens,cacheWriteTokens },
+    truncatedTurn:truncations>0,costZar:null }
 }
 function textArg(args: unknown, name: string, max: number): string {
   const s=(args as Record<string,unknown> | null)?.[name]
@@ -213,7 +218,8 @@ export function installS2ProjectPolicy(ctx: Context): void {
     try{
       const dir=join(homedir(),'.local/state/s2-deepseek/analytics',digest(String(session.id)))
       mkdirSync(dir,{ recursive:true,mode:0o700 })
-      const receipt={ sessionHash:digest(String(session.id)),bank:bankForSession(session)??null,...turnReceipt(session.snapshotEvents(),event.data.turn) }
+      const receipt={ sessionHash:digest(String(session.id)),bank:bankForSession(session)??null,
+        ...turnReceipt(session.snapshotEvents(),event.data.turn) }
       const temp=join(dir,'.'+randomUUID()+'.tmp'), target=join(dir,String(event.data.turn)+'.json')
       writeFileSync(temp,JSON.stringify(receipt,null,2)+String.fromCharCode(10),{ mode:0o600 })
       renameSync(temp,target)

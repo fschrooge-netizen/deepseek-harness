@@ -30,7 +30,8 @@ export interface CompactionPolicyConfig {
   maxTokens?: number
   /** Extra attempts after the first compaction when pressure remains above threshold. Defaults to `1`. */
   compactionRetries?: number
-  /** Maximum retries after canonical context overflow; 0 disables recovery; 'progress' retries only after a strictly smaller durable surface. Defaults to 1. */
+  /** Maximum retries after canonical context overflow; 0 disables recovery.
+   * 'progress' retries only after a strictly smaller durable surface. Defaults to 1. */
   maxOverflowRetries?: number | 'progress'
 }
 

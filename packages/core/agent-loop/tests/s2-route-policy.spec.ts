@@ -30,7 +30,10 @@ function fixture(remaining:number|null=5, age=0) {
   })))
   return ()=>{vi.unstubAllGlobals();vi.unstubAllEnvs();rmSync(home,{ recursive:true,force:true })}
 }
-async function run(script: ConstructorParameters<typeof MockAdapter>[0], limit=2, maxOutputContinuations=1, install?: (ctx: Context)=>void, image=false) {
+async function run(
+  script: ConstructorParameters<typeof MockAdapter>[0], limit=2, maxOutputContinuations=1,
+  install?: (ctx: Context)=>void, image=false,
+) {
   const ctx=new Context()
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(AgentLoop,{ agents:[],s2RoutingPolicy:true,maxOutputContinuations })

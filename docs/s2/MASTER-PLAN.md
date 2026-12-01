@@ -3,7 +3,7 @@ Created 2026-11-27. Owner-approved direction: one native WSL Harness, automatic 
 **North star: maximum verified work completed per minute, per token and per rand spent.**
 
 Canonical source: /home/faizel/dev/deepseek-harness on S2TECH1 Ubuntu-22.04 (WSL2).
-Baseline source SHA 4b399c39a6d1479cd84ca591b4d7c88e24d38a96; upstream branch master. Preserve existing local changes. No additional checkout/worktree or Windows runtime.
+Baseline source SHA 4b399c39a6d1479cd84ca591b4d7c88e24d38a96; upstream branch master. Canonical development branch: s2-harness-development, tracking the owner fork. Commit and push reviewed development batches. No additional checkout/worktree or Windows runtime.
 Read RESEARCH.md, CAPTAIN-INTEGRATION.md, HISTORY.md and BASELINE.md alongside existing s2-execution documentation. Update this ledger and HISTORY after each work batch, including failures, evidence, actual config changes and remaining tasks.
 
 ## Architecture
@@ -628,3 +628,9 @@ Native journal audit of session-d926c2f6-3696-4dc6-b028-f8f6fc74baa1: completed 
 <!-- DSH-POST-REPAIR-LOCAL-ACTIVATION-20261130 -->
 
 Native local-ready build dashboard-20261130-post-repair-activation; exact source/artifact identity matched, actual Web 13/13 and actual two-turn goal fixture 9/9. Missing revision safe rejection and correct retry, unfinished todo persistence and original Ilmun checklist preservation verified. Existing sessions byte-identical and local preview/worker restored; release hold retained. [Activation evidence](POST-REPAIR-RUNTIME-ACTIVATION-2026-11-30.md). No credential changes, project deployment or comparable full-project benchmark.
+
+
+## 2026-12-01 | Native model selector and local recovery
+- Native Our Free Model plugin already registers its own dynamic provider catalogue; no duplicate adapter or gateway. Authenticated live Web modelCatalog HTTP 200: 12 provider groups, 68 model rows, 24 Our Free Model rows. Desktop Playwright opened the native dropdown and verified the provider and Big Pickle row. Availability is not inferred from catalogue membership. DSH-004/005/013 remain PARTIAL for actual provider inference and full profile parity.
+- Local preview service recovered from an earlier SIGKILL. Root cause unconfirmed. Versioned systemd drop-in: Restart=on-failure, 15s delay, three starts per 10 minutes, exit 78 not retried, 180s startup deadline; listener and loader readiness check passes with expected unauthenticated HTTP 401. Install via s2-execution/install-local-web-recovery.sh. No production promotion. DSH-003 remains PARTIAL until current revision is rebuilt and verified. Controlled crash recovery remains unverified.
+- Reviewed staged-style lint on 48 changed source/test files: 42 errors reduced to zero, ten pre-existing warnings remain. Focused regression: 9 suites, 285 tests passed, zero failed. Full typecheck and current-revision build are separate acceptance gates; do not infer release readiness.

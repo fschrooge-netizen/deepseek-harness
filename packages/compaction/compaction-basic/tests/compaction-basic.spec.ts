@@ -1449,7 +1449,9 @@ describe('default one-shot summarizer', () => {
     const { ctx,compact,adapter }=await summarizerHarness([], { kind:'error',failure:{ code:'RATE_LIMIT',message:'fixture quota' } },MODEL,{ auto:false,s2AdaptiveBudget:true,maxTokens:512 })
     onTestFinished(()=>ctx.fiber.dispose())
     const alternate=new class extends ScriptedAdapter {
-      override resolveModel(provider:string,model:string):Promise<LlmResolvedModelInfo>{return Promise.resolve({ provider,id:model,name:model,context:{ contextWindow:32768 },defaultMaxTokens:256 })}
+      override resolveModel(provider:string,model:string):Promise<LlmResolvedModelInfo>{
+        return Promise.resolve({ provider,id:model,name:model,context:{ contextWindow:32768 },defaultMaxTokens:256 })
+      }
     }([{ type:'text',text:'RECOVERED CHECKPOINT' }])
     ctx.llm.registerAdapter(['alternate'],alternate)
     const choose=vi.fn(async()=>({ provider:'alternate',model:'alternate' }))

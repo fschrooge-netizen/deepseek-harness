@@ -217,7 +217,7 @@ export class BasicCompactionEngine extends CompactionEngine {
           ctx.logger.info(`S2 fallback context: pruned ${result.pruned.length} results, estimated routing floor ${minContextTokens} -> ${reduced}`)
           return reduced
         }
-      } catch (error: unknown) {
+      } catch (_error: unknown) {
         signal.throwIfAborted()
         // Preserve the existing refusal if pruning cannot establish a safe
         // smaller budget; committed journal replacements remain recoverable.
