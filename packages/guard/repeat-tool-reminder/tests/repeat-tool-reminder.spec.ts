@@ -478,3 +478,110 @@ describe('config validation fails loud', () => {
     await expect(ctx2.plugin(RepeatToolGuard, { argumentsPreviewChars: 12.5 })).rejects.toThrow(/argumentsPreviewChars/)
   })
 })
+
+
+describe('S2 no-progress circuit breaker', () => {
+  it('blocks interleaved identical read results before another model request', async () => {
+    const ctx = await harness({ noProgressLimit: 3 })
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    let reads = 0
+    ctx.tools.register(defineContentToolFixture({ name: 'read', description: 'read fixture', parameters: {}, async execute() {
+      reads += 1
+      return [{ type: 'text', text: 'unchanged' }]
+    } }))
+    const adapter = new MockAdapter([
+      toolCallResponse('r1', 'read', { path: 'same' }),
+      toolCallResponse('o1', 'other', {}),
+      toolCallResponse('r2', 'read', { path: 'same' }),
+      toolCallResponse('o2', 'other', {}),
+      toolCallResponse('r3', 'read', { path: 'same' }),
+      textResponse('should not run'),
+    ])
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const agent = await ctx.agentLoop.create(brandString<SessionId>('no-progress'), { provider: 'mock', model: 'mock' })
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    await idle
+    expect(reads).toBe(3)
+    expect(adapter.requests).toHaveLength(5)
+    expect(agent.session.snapshotEvents().findLast(e => e.type === 'turn/end')?.data).toMatchObject({ reason: { kind: 'blocked' } })
+  })
+
+  it('permits changing read results and arbitrary repeated non-read tools', async () => {
+    const ctx = await harness({ noProgressLimit: 2 })
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    let reads = 0
+    ctx.tools.register(defineContentToolFixture({ name: 'read', description: 'read fixture', parameters: {}, async execute() {
+      return [{ type: 'text', text: String(++reads) }]
+    } }))
+    const adapter = new MockAdapter([
+      ...Array.from({ length: 4 }, (_, i) => toolCallResponse('r'+i, 'read', {})),
+      ...Array.from({ length: 4 }, (_, i) => toolCallResponse('o'+i, 'other', {})),
+      textResponse('done'),
+    ])
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const agent = await ctx.agentLoop.create(brandString<SessionId>('progress'), { provider: 'mock', model: 'mock' })
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    await idle
+    expect(reads).toBe(4)
+    expect(adapter.requests).toHaveLength(9)
+    expect(agent.session.snapshotEvents().findLast(e => e.type === 'turn/end')?.data).toMatchObject({ reason: { kind: 'completed' } })
+  })
+})
+
+
+describe('S2 repeated empty find regression', () => {
+  it('stops the exact repeated empty test-discovery command after six results', async () => {
+    const ctx = await harness({ noProgressLimit: 6 })
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    let searches = 0
+    ctx.tools.register(defineContentToolFixture({ name: 'bash', description: 'bash fixture', parameters: {}, async execute() {
+      searches += 1
+      return [{ type: 'text', text: '(no output)' }]
+    } }))
+    const args = { command: 'find /home/faizel/dev/deepseek-harness/packages/core -name "*.test.*" -type f', description: 'Find test files in core packages directory' }
+    const adapter = new MockAdapter([
+      ...Array.from({ length: 76 }, (_, i) => toolCallResponse('f'+i, 'bash', args)),
+      textResponse('should not run'),
+    ])
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const agent = await ctx.agentLoop.create(brandString<SessionId>('empty-find'), { provider: 'mock', model: 'mock' })
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    await idle
+    expect(searches).toBe(6)
+    expect(adapter.requests).toHaveLength(6)
+    expect(agent.session.snapshotEvents().findLast(e => e.type === 'turn/end')?.data).toMatchObject({ reason: { kind: 'blocked' } })
+  })
+})
+
+
+describe('S2 discovery guidance (advisory only)', () => {
+  it('recognizes expensive patterns from the MoneyPrinterTurbo fixture without treating targeted/pruned searches as loops', () => {
+    expect(RepeatToolGuard.inefficientDiscovery('find /home/faizel/dev -name "*s2*" -type f | head -30')).toBe(true)
+    expect(RepeatToolGuard.inefficientDiscovery('find /home/faizel/dev/deepseek-harness -name "*.mp3" | grep -v node_modules | head -10')).toBe(true)
+    expect(RepeatToolGuard.inefficientDiscovery('find /home/faizel/dev -maxdepth 3 -name "*logo*"')).toBe(false)
+    expect(RepeatToolGuard.inefficientDiscovery('find /home/faizel/dev -name node_modules -prune -o -name "*.mp3" -print')).toBe(false)
+    expect(RepeatToolGuard.inefficientDiscovery('ffmpeg -i input.mp4 output.mp4')).toBe(false)
+  })
+  it('advises once without blocking distinct commands or changing their results', async () => {
+    const ctx = await harness({noProgressLimit: 6})
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    let executed = 0
+    ctx.tools.register(defineContentToolFixture({name:'bash',description:'Fixture command',parameters:{command:{type:'string'}},async execute(){executed++;return [{type:'text',text:'fixture result'}]}}))
+    const adapter=new MockAdapter([
+      toolCallResponse('d1','bash',{command:'find /home/faizel/dev -name "*.png" | head -20'}),
+      toolCallResponse('d2','bash',{command:'find /home/faizel/dev -name "*.mp3" | grep -v node_modules'}),
+      toolCallResponse('d3','bash',{command:'find /home/faizel/dev/project -maxdepth 2 -name "*.png"'}),
+      textResponse('done'),
+    ])
+    ctx.llm.registerAdapter(['mock'],adapter)
+    const agent=await ctx.agentLoop.create(brandString<SessionId>('s2-discovery'),{provider:'mock',model:'mock'})
+    agent.followup(createUserMessage({content:[{type:'text',text:'go'}],source:{kind:'user'}}))
+    await agent.whenIdle()
+    expect(executed).toBe(3)
+    expect(reminders(agent).filter(x=>x.text.includes('Search efficiency:'))).toHaveLength(1)
+    expect(agent.session.snapshotEvents().findLast(e=>e.type==='turn/end')?.data.reason.kind).toBe('completed')
+  })
+})

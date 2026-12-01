@@ -539,6 +539,11 @@ describe('goal tool state transitions', () => {
       blocked_reason: 'ignored',
     }, root.agent)
     expect(invalidCap.error?.info?.code).toBe('GOAL_INVALID_MAX_ROUNDS')
+    const missing = await execute(ctx, 'update_goal', {
+      goal_id: created.id, action: 'complete',
+    }, root.agent)
+    expect(missing.error?.info?.code).toBe('GOAL_TOOL_INVALID_UPDATE')
+    expect(ctx.goals.get(root.agent)).toMatchObject({ revision: created.revision, phase: 'active' })
     const stale = await execute(ctx, 'update_goal', {
       goal_id: created.id, revision: created.revision + 1, action: 'complete',
       objective: 'ignored', max_goal_rounds: 12, blocked_reason: 'ignored',

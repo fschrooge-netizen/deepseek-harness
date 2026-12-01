@@ -18,7 +18,7 @@ import {
 import type { CompactionResult } from '@deepseek-ai/dsh-compaction'
 import type { CommandId } from '@deepseek-ai/dsh-commands/types'
 import { createUserMessage, errorChain } from '@deepseek-ai/dsh-llm'
-import type { Message, UserMessage } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, Message, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { TokenMeasurement, TokenMeter } from '@deepseek-ai/dsh-token-meter'
 import { SessionSeq, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -60,6 +60,8 @@ interface CompactionTransactionOptions {
   readonly stability: 'whole-surface' | 'selected-span'
   /** Optional durability checkpoint after a successfully closed bracket. */
   readonly flush?: () => Promise<void>
+  /** Preserve the newest explicit user text verbatim if overflow shadows it. */
+  readonly preserveLatestUser?: boolean
   /** Manual command that initiated this transaction, when present. */
   readonly sourceCommandId?: CommandId
 }
@@ -229,8 +231,9 @@ export async function compactSurfaceRegion(
       options.sourceCommandId,
       assertStable,
       signal,
+      options.preserveLatestUser ?? false,
     )
-    if (options.owner === null) signal?.throwIfAborted()
+    signal?.throwIfAborted()
     assertStable(dependencies, session, summarized)
     stage = 'commit'
     const pending = commitCompactionBody(session, startEvent, summarized)
@@ -389,6 +392,22 @@ function prepareCompaction(
   }
 }
 
+/** Recover the latest explicit user text only when its original node will not survive.
+ * A previously shadowed request is recovered from the durable log, not trusted to
+ * the model's summary. Never reintroduce runtime-context or synthetic messages.
+ */
+function retainedUserText(session: Session, shadowedSeqs: readonly SessionSeq[]): string[] {
+  for (let seq = session.seq - 1; seq >= 0; seq -= 1) {
+    const event = session.eventAt(SessionSeq(seq))
+    if (event?.type !== 'user/message' || event.data.source.kind !== 'user') continue
+    if (session.surface.nodes.includes(event.seq) && !shadowedSeqs.includes(event.seq)) return []
+    return event.data.content
+      .filter((block): block is Extract<ContentBlock, { type: 'text' }> => block.type === 'text')
+      .map(block => block.text)
+  }
+  return []
+}
+
 /** Run the summarizer and frame its replacement checkpoint. */
 async function summarizeCompaction(
   dependencies: RegionDependencies,
@@ -398,6 +417,7 @@ async function summarizeCompaction(
   sourceCommandId: CommandId | undefined,
   assertStable: StabilityCheck,
   signal?: AbortSignal,
+  preserveLatestUser = false,
 ): Promise<SummarizedCompaction> {
   let summaryResult: SummaryResult
   for (;;) {
@@ -413,8 +433,15 @@ async function summarizeCompaction(
         validateSurfaceRegion(agent.session, prepared.start, prepared.end))
     }
   }
+  signal?.throwIfAborted()
+  const retained = preserveLatestUser ? retainedUserText(agent.session, prepared.shadowedSeqs) : []
+  const content = frameSummary(summaryResult.summary)
+  if (retained.length > 0) {
+    content.push({ type: 'text', text: 'Latest explicit user instruction (verbatim, retained independently of the summary):' })
+    for (const text of retained) content.push({ type: 'text', text })
+  }
   const checkpointMessage = createUserMessage({
-    content: frameSummary(summaryResult.summary),
+    content,
     source: compactCheckpointSource(compactionId, sourceCommandId),
   })
   // The checkpoint is text-only, so its fixed-heuristic price IS its route

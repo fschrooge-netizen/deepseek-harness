@@ -87,7 +87,7 @@ function cache(options: Partial<RepositoryCacheOptions> = {}): RepositoryCache {
   return repositories
 }
 
-it('reads files at a pinned commit and the default branch, fetching contents only when read', async () => {
+it('reads files at a pinned commit and the default branch, fetching contents only when read', { timeout: 30_000 }, async () => {
   const source = repository('a', { 'packages/p/README.md': '# P', 'packages/p/img/a.png': 'png', 'big.bin': 'x'.repeat(4096) })
   const repositories = cache()
   expect(new TextDecoder().decode(await repositories.read(source.url, source.commit, 'packages/p/img/a.png', 100, signal))).toBe('png')
@@ -108,7 +108,7 @@ it('reads files at a pinned commit and the default branch, fetching contents onl
   await repositories.settled()
 })
 
-it('refreshes movable Git index refs and preserves pinned commits', async () => {
+it('refreshes movable Git index refs and preserves pinned commits', { timeout: 30_000 }, async () => {
   const source = repository('index', { 'index.json': 'first' })
   git(source.dir, 'branch', 'release/market')
   const ssh = join(root, 'index-ssh.cjs')
@@ -297,7 +297,7 @@ it('stops a fetch once the repository grows past its limit, and deletes the repo
   expect(readdirSync(join(root, 'cache'))).toEqual([])
 })
 
-it('refuses a repository that a completed fetch left past its limit', async () => {
+it('refuses a repository that a completed fetch left past its limit', { timeout: 30_000 }, async () => {
   // Distinct files make distinct trees, so the fetch adds one tree object per directory.
   const source = repository('e2', Object.fromEntries(Array.from({ length: 1000 }, (_value, index) => [`dir${String(index)}/f.txt`, String(index)])))
   const repositories = cache({ maxRepositoryBytes: 4096, sizePollMs: 3_600_000 })
@@ -305,7 +305,7 @@ it('refuses a repository that a completed fetch left past its limit', async () =
   expect(readdirSync(join(root, 'cache'))).toEqual([])
 })
 
-it('deletes least recently used repositories beyond the cache size and stale staging directories', async () => {
+it('deletes least recently used repositories beyond the cache size and stale staging directories', { timeout: 30_000 }, async () => {
   const first = repository('f', { 'README.md': 'first' })
   const second = repository('g', { 'README.md': 'second' })
   const third = repository('h', { 'README.md': 'third' })

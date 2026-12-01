@@ -1005,6 +1005,53 @@ describe('dsh-tool-skill', () => {
     expect(block.text).toContain('value.resourceBase')
   })
 
+  it('keeps all skill names with compact hints only when search is enabled', async () => {
+    const description = 'A detailed document conversion description. '.repeat(8)
+    const home = await tempDir('compact-catalog')
+    for (const enabled of [true, false]) {
+      const ctx = await setup(home, { enableSkillSearch: enabled, compactCatalog: true, catalogDescriptionMaxLength: 240 })
+      ctx.skills.register({ name: 'document-converter', description, source: 'runtime', content: 'Full conversion instructions.' })
+      ctx.skills.register({ name: 'other-skill', description: 'Another skill.', source: 'runtime', content: 'Other instructions.' })
+      const agent = agentForCwd(home)
+      openMessageTurn(agent.session)
+      await fireStep(ctx, agent, 1, 1)
+      const events = catalogMessages(agent.session)
+      expect(events).toHaveLength(1)
+      const event = events[0]
+      if (event?.type !== 'user/message' || event.data.source.kind !== 'skill-catalog') throw new Error('missing catalog')
+      const entries = event.data.source.entries
+      expect(entries.map(entry => entry.name)).toEqual(['document-converter', 'other-skill'])
+      expect(entries[0]?.description.length).toBe(enabled ? 72 : 240)
+      const load = await executeToolFixture(ctx, { signal: testToolSignal, callId: brandString<ToolCallId>('compact-load'), name: 'skill', arguments: { name: 'document-converter' }, agent })
+      expect(load.isError).toBe(false)
+      expect(JSON.stringify(load.content)).toContain('Full conversion instructions.')
+    }
+  })
+
+  it('discovers relevant skills without exposing excluded or user-only skills', async () => {
+    const home = await tempDir('tool-search')
+    const ctx = await setup(home, { enableSkillSearch: true, excludedSkills: ['pdf-private'] })
+    ctx.skills.register({ name: 'pdf', description: 'Create PDF documents', source: 'runtime', content: 'Full PDF instructions.' })
+    ctx.skills.register({ name: 'document', description: 'Edit PDF and Word documents', source: 'runtime', content: 'Full document instructions.' })
+    ctx.skills.register({ name: 'pdf-private', description: 'PDF', source: 'runtime', content: 'Excluded.' })
+    ctx.skills.register({ name: 'pdf-user-only', description: 'PDF', source: 'runtime', content: 'User only.', invocation: { modelInvocable: false, userInvocable: true } })
+    ctx.skills.register({ name: 'weather', description: 'Weather forecast', source: 'runtime', content: 'Weather.' })
+    const result = await executeToolFixture(ctx, { signal: testToolSignal, callId: brandString<ToolCallId>('search-pdf'), name: 'skill_search', arguments: { query: 'PDF' } })
+    expect(result.isError).toBe(false)
+    const block = result.content[0]
+    if (block?.type !== 'text') throw new Error('expected text tool result')
+    const data = JSON.parse(block.text)
+    expect(data.total).toBe(2)
+    expect(data.matches.map((entry: { name: string }) => entry.name)).toEqual(['pdf', 'document'])
+    expect(block.text).not.toContain('Full PDF instructions')
+    const empty = await executeToolFixture(ctx, { signal: testToolSignal, callId: brandString<ToolCallId>('search-empty'), name: 'skill_search', arguments: { query: 'unmatchableterm' } })
+    expect(empty.isError).toBe(false)
+    expect(JSON.stringify(empty.content)).toContain('matches')
+    const load = await executeToolFixture(ctx, { signal: testToolSignal, callId: brandString<ToolCallId>('search-load'), name: 'skill', arguments: { name: 'pdf' } })
+    expect(load.isError).toBe(false)
+    expect(JSON.stringify(load.content)).toContain('Full PDF instructions.')
+  })
+
   it('returns isError for unknown, invalid, and model-disabled skills', async () => {
     const home = await tempDir('tool-errors')
     await writeSkill(join(home, '.dsh/skills'), 'hidden-skill', 'Hidden skill', 'Hidden instructions.')

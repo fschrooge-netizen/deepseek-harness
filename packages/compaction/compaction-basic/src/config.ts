@@ -40,6 +40,7 @@ const BASIC_COMPACT_CONFIG_KEYS: ReadonlySet<string> = new Set([
   ...POLICY_CONFIG_KEYS,
   'modelPolicies',
   'auto',
+  's2AdaptiveBudget',
 ])
 
 /** Complete exact-target override key set. */
@@ -72,6 +73,7 @@ export function resolveConfig(config: BasicCompactionConfig = {}): ResolvedConfi
     throw new Error('BasicCompactionConfig: auto must be a boolean')
   }
 
+  if (config.s2AdaptiveBudget !== undefined && typeof config.s2AdaptiveBudget !== 'boolean') throw new Error('BasicCompactionConfig: s2AdaptiveBudget must be boolean')
   const headroomTokens = config.headroomTokens ?? 65_536
   const maxTokens = config.maxTokens ?? headroomTokens
   assertPositiveInteger('BasicCompactionConfig.maxTokens (explicit or from headroomTokens)', maxTokens)
@@ -106,6 +108,7 @@ export function resolveConfig(config: BasicCompactionConfig = {}): ResolvedConfi
     maxOverflowRetries: config.maxOverflowRetries ?? 1,
     modelPolicies,
     auto: config.auto ?? true,
+    ...config.s2AdaptiveBudget === true ? { s2AdaptiveBudget: true } : {},
   })
 }
 
@@ -296,7 +299,7 @@ function validatePolicy(
   if (compactionRetries !== undefined) {
     assertNonNegativeInteger(`${name}.compactionRetries`, compactionRetries)
   }
-  if (maxOverflowRetries !== undefined) {
+  if (maxOverflowRetries !== undefined && maxOverflowRetries !== 'progress') {
     assertNonNegativeInteger(`${name}.maxOverflowRetries`, maxOverflowRetries)
   }
 
@@ -359,4 +362,15 @@ function assertRatio(name: string, value: unknown): asserts value is number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0 || value > 1) {
     throw new Error(`${name} (${String(value)}) must be a number in (0, 1]`)
   }
+}
+
+/** Reserve room for useful summarization without a fixed 65K-token penalty on small routes. */
+export function adaptiveHeadroom(configured: number, contextWindow: number, reservedOutput: number): number {
+  const available = Math.max(0, contextWindow - reservedOutput)
+  return Math.min(configured, Math.floor(available / 4), reservedOutput > 0 ? reservedOutput : Math.floor(available / 16))
+}
+
+/** Scale summary generation to history size; never exceed the route's known configured output cap. */
+export function adaptiveSummaryTokens(configured: number, routeDefault: number | undefined, historyTokens: number): number {
+  return Math.max(1, Math.min(configured, routeDefault ?? configured, Math.max(256, Math.floor(historyTokens / 4))))
 }

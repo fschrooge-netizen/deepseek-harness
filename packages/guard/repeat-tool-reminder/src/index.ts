@@ -1,11 +1,12 @@
 /**
- * Advisory per-agent detector for model-direct repeat calls. It enriches post-execute decisions
- * with logged model context without vetoing or rewriting calls. Configuration
+ * Per-agent detector for model-direct repeat calls. It enriches post-execute decisions
+ * with logged model context; S2 can opt into a bounded read-only no-progress stop. Configuration
  * and chain semantics live in the package README; rationale lives in the
  * repeat-tool-reminder Agent Note.
  * @module @deepseek-ai/dsh-repeat-tool-reminder
  */
 
+import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
@@ -35,6 +36,8 @@ export const name = 'repeat-tool-reminder'
 export interface Config {
   /** Consecutive-repeat counts that trigger a reminder (default `[3, 5, 8]`). */
   thresholds?: number[]
+  /** Opt-in hard stop after identical read-only results between user instructions; 0 disables. */
+  noProgressLimit?: number
   /** Tool-name patterns to track; empty means every tool is tracked. */
   include?: string[]
   /** Tool-name patterns transparent to the chain (neither count nor reset). */
@@ -51,6 +54,7 @@ export interface Config {
 
 export const Config: z<Config> = z.object({
   thresholds: z.array(z.number()).default([3, 5, 8]),
+  noProgressLimit: z.number().default(0),
   include: z.array(z.string()).default([]),
   exclude: z.array(z.string()).default([]),
   argumentsPreviewChars: z.number().default(500),
@@ -147,25 +151,24 @@ function validateThresholds(values: number[]): number[] {
   return [...values].sort((a, b) => a - b)
 }
 
-/**
- * Prepend the guard's reminder while preserving every downstream context's
- * source and metadata.
- */
-function prependContext(ours: UserMessage, theirs: UserMessage[] | undefined): UserMessage[] {
-  return [ours, ...theirs ?? []]
-}
-
 /** One agent's consecutive-repeat chain: the last tracked call's identity key and its run length. */
 interface Chain {
   key: string
   count: number
 }
 
-/**
- * Install the guard's listeners.
- * @param ctx - plugin context; listeners are scoped to it and disposed with it.
- * @param config - validated {@link Config}; `thresholds` is re-checked fail-loud here.
- */
+/** Detect costly discovery patterns without changing or blocking shell commands. */
+export function inefficientDiscovery(command: unknown): boolean {
+  if (typeof command !== 'string' || !/^find\s+/.test(command.trim())) return false
+  // Explicit traversal pruning is evidence of a deliberate search strategy.
+  if (/(?:^|\s)-prune(?:\s|$)/.test(command)) return false
+  // Filtering dependencies after traversal does not avoid the expensive walk.
+  const postFilter = /\|\s*grep\s+-v\b[^\n]*(?:node_modules|\.venv|\.runtime|\.git|\.next)/.test(command)
+  const broadRoot = /^find\s+(?:~\/dev|\/home\/[^/\s]+\/dev)(?:\s|$)/.test(command.trim())
+  const unlimited = !/(?:^|\s)-maxdepth\s+\d+/.test(command)
+  return postFilter || (broadRoot && unlimited)
+}
+
 export function apply(ctx: Context, config: Config): void {
   // schemastery's .default() guarantees the fields are set after validation.
   const thresholds = validateThresholds(config.thresholds as number[])
@@ -178,6 +181,44 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   const chains = new WeakMap<Agent, Chain>()
+  const noProgressLimit = config.noProgressLimit ?? 0
+  if (!Number.isInteger(noProgressLimit) || (noProgressLimit !== 0 && noProgressLimit < 2)) {
+    throw new Error('repeat-tool-reminder: noProgressLimit must be 0 or an integer >= 2')
+  }
+  const histories = new WeakMap<Agent, Map<string, { digest: string; count: number }>>()
+  const stopped = new WeakMap<Agent, string>()
+  const discoveryAdvised = new WeakSet<Agent>()
+  const routeKey = (agent: Agent) => JSON.stringify(agent.model.current() ?? null)
+  const digest = (value: string) => createHash('sha256').update(value).digest('hex')
+
+  // Restrict the hard stop to native read/search calls and plain read-only find.
+  // No general bash replay, write suppression, or polling/remote tool restrictions.
+  function isNoProgressCandidate(exec: ToolExecution): boolean {
+    if (['read', 'glob', 'grep'].includes(exec.name)) return true
+    if (exec.name !== 'bash' || !exec.arguments || typeof exec.arguments !== 'object') return false
+    const command = (exec.arguments as { command?: unknown }).command
+    return typeof command === 'string' && /^find +[A-Za-z0-9_./~-]/.test(command)
+      && !/[;&|<>$]/.test(command)
+      && ![10, 13, 96].some(code => command.includes(String.fromCharCode(code)))
+      && !/-(?:delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)(?:\s|$)/.test(command)
+  }
+  function observeProgress(exec: ToolExecution, result: readonly unknown[]): boolean {
+    if (!noProgressLimit || !exec.agent || exec.parent !== undefined || !tracked(exec.name) || !isNoProgressCandidate(exec)) return false
+    const agent = exec.agent
+    let history = histories.get(agent)
+    if (!history) { history = new Map(); histories.set(agent, history) }
+    const key = digest(JSON.stringify([exec.name, canonicalize(exec.arguments)]))
+    const fingerprint = digest(canonicalize(result))
+    const previous = history.get(key)
+    const count = previous?.digest === fingerprint ? previous.count + 1 : 1
+    history.delete(key)
+    history.set(key, { digest: fingerprint, count })
+    if (history.size > 256) history.delete(history.keys().next().value!)
+    if (count < noProgressLimit) return false
+    stopped.set(agent, routeKey(agent))
+    return true
+  }
+
 
   /** Whether a tool participates in the chain (untracked calls are transparent: they neither count nor reset). */
   function tracked(toolName: string): boolean {
@@ -211,22 +252,51 @@ export function apply(ctx: Context, config: Config): void {
     })
   }
 
-  // Observe-and-enrich, never veto: count first (state advances regardless of
+  // Observe-and-enrich by default; optional S2 no-progress policy blocks after a read result. Count first (state advances regardless of
   // the downstream outcome), DELEGATE so a later listener can still block or
   // replace, then fold the reminder onto whatever came back — additionalContexts
   // rides both decision variants, so a blocked call still gets the nudge.
   ctx.on('tools/post-execute', async (exec, _result, next): Promise<PostToolDecision> => {
     const reminder = observe(exec)
     const downstream = await next()
-    if (!reminder) return downstream
-    return { ...downstream, additionalContexts: prependContext(reminder, downstream.additionalContexts) }
+    const discovery = noProgressLimit > 0 && exec.agent && exec.parent === undefined
+      && tracked(exec.name) && exec.name === 'bash' && !discoveryAdvised.has(exec.agent)
+      && inefficientDiscovery((exec.arguments as { command?: unknown } | undefined)?.command)
+    if (discovery && exec.agent) discoveryAdvised.add(exec.agent)
+    const advice = discovery ? createUserMessage({
+      content: [{ type: 'text', text: 'Search efficiency: a broad find or post-traversal dependency filter was used. Reuse its results; narrow the next search to the actual project or known manifest. If appropriate, prune irrelevant dependency/cache/generated directories during traversal with find -prune, or use targeted native glob/grep. Do not repeat overlapping broad searches merely with changed patterns. Exhaustive discovery remains available when needed.' }],
+      source: { ...REMINDER_SOURCE, form: 'notice', summary: 'Targeted discovery' },
+    }) : undefined
+    if (observeProgress(exec, _result.content)) {
+      return {
+        kind: 'block',
+        info: { name: 'S2NoProgress', code: 'S2_NO_PROGRESS' },
+        feedback: [{ type: 'text', text: 'S2 no-progress circuit breaker: repeated identical read/search results. Turn blocked before the next model request; resume with a different approach.' }],
+        ...downstream.additionalContexts === undefined ? {} : { additionalContexts: downstream.additionalContexts },
+      }
+    }
+    if (!reminder && !advice) return downstream
+    return { ...downstream, additionalContexts: [ ...(reminder ? [reminder] : []), ...(advice ? [advice] : []), ...downstream.additionalContexts ?? [] ] }
   })
 
   // A user interjection changes the context; repetition across it is not a
   // loop. Pure reset hook: always delegates (attaching nothing, vetoing
   // nothing).
   ctx.on('agent/pre-step', ({ agent, messages }, next): Promise<PreStepDecision> => {
-    if (messages.some(message => message.source.kind === 'user')) chains.delete(agent)
+    if (messages.some(message => message.source.kind === 'user')) {
+      chains.delete(agent)
+      histories.delete(agent)
+      stopped.delete(agent)
+      discoveryAdvised.delete(agent)
+    }
+    const blockedRoute = stopped.get(agent)
+    if (blockedRoute !== undefined) {
+      if (blockedRoute === routeKey(agent)) return Promise.resolve({ kind: 'reject' })
+      // An explicit model-selection change is a new approach; do not trap it.
+      stopped.delete(agent)
+      histories.delete(agent)
+      chains.delete(agent)
+    }
     return next()
   })
 }

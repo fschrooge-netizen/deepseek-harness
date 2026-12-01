@@ -6,6 +6,7 @@
 
 import type {} from '@deepseek-ai/dsh-working-directory'
 import { createHash } from 'node:crypto'
+import { searchSkills } from './search.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
@@ -67,12 +68,18 @@ export interface Config {
   catalogDescriptionMaxLength?: number
   /** Exact skill names omitted from this tool's catalog, named loads and user invocations. */
   excludedSkills?: string[]
+  /** Enable scoped, on-demand skill metadata search without changing the catalog. */
+  enableSkillSearch?: boolean
+  /** Use brief catalog hints when the scoped search tool is available. */
+  compactCatalog?: boolean
 }
 
 /** Validate and default the model-facing skill catalog configuration. */
 export const Config: z<Config> = z.object({
   catalogDescriptionMaxLength: z.number().default(DEFAULT_CATALOG_DESCRIPTION_MAX_LENGTH),
   excludedSkills: z.array(z.string()).default([]),
+  enableSkillSearch: z.boolean().default(false),
+  compactCatalog: z.boolean().default(false),
 })
 
 /**
@@ -173,6 +180,40 @@ export function apply(ctx: Context, config: Config = {}): void {
   })
   ctx.tools.register(skillTool)
 
+  const skillSearchTool = config.enableSkillSearch ? defineTool({
+      name: 'skill_search',
+      description: 'Find relevant available skills by task keywords, especially when catalog hints are abbreviated or no clear match is apparent. Use returned exact names with the skill tool to load full instructions.',
+      parameters: {
+        query: { type: 'string', required: true, description: 'Task or exact skill name.' },
+      },
+      output: {
+        schema: {
+          type: 'object', additionalProperties: false,
+          properties: {
+            total: { type: 'number', required: true },
+            matches: { type: 'array', required: true, items: {
+              type: 'object', additionalProperties: false,
+              properties: { name: { type: 'string', required: true }, description: { type: 'string', required: true } },
+            } },
+          },
+        },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+      },
+      async execute(args, exec) {
+        if (!args.query.trim()) throw new ToolArgsError(['query must not be empty'])
+        if (ctx.tools.get(skillTool.name, exec.agent) !== skillTool) throw new ToolArgsError(['skill loader is not available in this scope'])
+        const cwd = exec.agent === undefined ? undefined : await ctx.workingDirectory.ensure(exec.agent, exec.signal)
+        const skills = await ctx.skills.list({ cwd, signal: exec.signal, scope: exec.agent })
+        exec.signal.throwIfAborted()
+        const result = searchSkills(skills, args.query, excludedSkills)
+        return { total: result.total, matches: result.matches.map(skill => ({ name: skill.name, description: catalogDescription(skill.description, catalogDescriptionMaxLength) })) }
+      },
+      presentCall(args) {
+        return { card: 'generic', title: 'Search skills', kind: 'read', rawInput: args.query }
+      },
+    }) : undefined
+  if (skillSearchTool !== undefined) ctx.tools.register(skillSearchTool)
+
   // User-explicit skill invocation: a claimed user message whose first line
   // starts with `/<name>` naming a user-invocable skill is a deterministic
   // load gesture. The rendered body enters this step as injected
@@ -236,7 +277,9 @@ export function apply(ctx: Context, config: Config = {}): void {
       : { skills: [], complete: true }
     signal.throwIfAborted()
     const skills = snapshot.skills.filter(skill => isModelInvocable(skill) && !excludedSkills.has(skill.name))
-    const entries = catalogSourceEntries(skills, catalogDescriptionMaxLength)
+    const searchVisible = skillSearchTool !== undefined && ctx.tools.get(skillSearchTool.name, agent) === skillSearchTool
+    const descriptionLimit = config.compactCatalog && searchVisible ? Math.min(72, catalogDescriptionMaxLength) : catalogDescriptionMaxLength
+    const entries = catalogSourceEntries(skills, descriptionLimit)
     const incomplete = !snapshot.complete
     const digest = digestCatalogEntries(entries, incomplete)
     const history = catalogHistory(agent)

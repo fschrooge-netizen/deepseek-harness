@@ -123,7 +123,7 @@ async function harness(
     await retry.apply(inner, {}, internals)
   }, { inject: retry.inject }))
   await ctx.plugin(AgentLoop, { agents: [] })
-  const disposeAdapter = ctx.llm.registerAdapter(['mock', 'other'], adapter)
+  const disposeAdapter = ctx.llm.registerAdapter(['mock', 'other', 's2-r0-gateway'], adapter)
   return { ctx, retryFiber, disposeAdapter }
 }
 
@@ -1071,5 +1071,33 @@ describe('provider-routed retry policy', () => {
     await expect(async () => {
       await retry.apply(ctx, { retryPolciy: {} } as unknown as retryConfig)
     }).rejects.toThrow(/unknown key "retryPolciy"/)
+  })
+})
+
+
+describe('S2 gateway preflight rejection', () => {
+  const gateway = 's2-r0-gateway'
+  const message = (attempts: string[], upstream_failures: unknown[] = []) => '503 ' + JSON.stringify({
+    detail: { message: 'No configured AI provider is currently available.', attempts, upstream_failures },
+  })
+  it('matches only explicit all-unavailable local preflight evidence', () => {
+    const failure = { code: 'SERVER', message: message(['openrouter: circuit open']) }
+    expect(retry.s2GatewayPreflightUnavailable(gateway, failure)).toBe(true)
+    expect(retry.s2GatewayPreflightUnavailable(gateway, { code: 'SERVER', message: message(['groq: local quota ledger exhausted']) })).toBe(true)
+    expect(retry.s2GatewayPreflightUnavailable('mock', failure)).toBe(false)
+    expect(retry.s2GatewayPreflightUnavailable(gateway, { code: 'SERVER', message: message(['openrouter: circuit open', 'gemini: ReadTimeout']) })).toBe(false)
+    expect(retry.s2GatewayPreflightUnavailable(gateway, { code: 'SERVER', message: message(['openrouter: circuit open'], [{ provider: 'openrouter', status: 429 }]) })).toBe(false)
+    expect(retry.s2GatewayPreflightUnavailable(gateway, { code: 'SERVER', message: '503 malformed' })).toBe(false)
+    expect(retry.s2GatewayPreflightUnavailable(gateway, { code: 'TRANSPORT', message: failure.message })).toBe(false)
+  })
+  it('does not issue another model request when the gateway circuit is already open', async () => {
+    const adapter = new ScriptedAdapter([new LlmError(message(['openrouter: circuit open']), 'SERVER'), textResponse('must not be called')])
+    ;({ ctx: context } = await harness(adapter, { [gateway]: normalConfig({ maxRetries: 5 }) }))
+    const agent = await context.agentLoop.create(brandString<SessionId>('s2-preflight-open'), { provider: gateway, model: 's2-free-lead' })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    expect(adapter.requests).toHaveLength(1)
+    expect(agent.session.snapshotEvents().filter(e => e.type === 'llm/retry')).toHaveLength(0)
+    expect(agent.session.snapshotEvents().findLast(e => e.type === 'turn/end')?.data.reason.kind).toBe('error')
   })
 })

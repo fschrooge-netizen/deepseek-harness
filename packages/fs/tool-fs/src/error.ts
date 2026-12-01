@@ -38,5 +38,12 @@ export function remediateFsError(error: unknown, displayPath: string): unknown {
   if (error.code === 'FS_STALE_VERSION') {
     return new FsError(`${error.message} — re-read the file, then retry`, error.code, { cause: error })
   }
+  if (error.code === 'FS_EDIT_NOT_FOUND' || error.code === 'FS_AMBIGUOUS_EDIT') {
+    return new FsError(
+      error.message + ' - refresh only the relevant source range in ' + displayPath
+      + ', copy exact text including whitespace, and use a unique nearby anchor. Do not repeat the unchanged edit.',
+      error.code, { cause: error },
+    )
+  }
   return error
 }

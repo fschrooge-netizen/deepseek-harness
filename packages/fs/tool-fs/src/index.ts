@@ -29,6 +29,8 @@ export interface Config {
   read?: boolean
   /** Register `read_image` while an attachment store is mounted. Defaults to true. */
   readImage?: boolean
+  /** Advertise image reading only when the exact model declares image input. */
+  readImageCapabilityAware?: boolean
   /** Register `write` and its guidance. Defaults to true. */
   write?: boolean
   /** Register `edit` and its guidance. Defaults to true. */
@@ -48,6 +50,7 @@ export interface Config {
 export const Config: z<Config> = z.object({
   read: z.boolean().default(true),
   readImage: z.boolean().default(true),
+  readImageCapabilityAware: z.boolean().default(false),
   write: z.boolean().default(true),
   edit: z.boolean().default(true),
   applyPatch: z.boolean().default(false),
@@ -88,7 +91,7 @@ export function apply(ctx: Context, config: Config): void {
   // registers; the execute body keeps a defensive re-check for direct callers.
   if (resolved.readImage) {
     ctx.inject(['attachments'], (imageCtx) => {
-      applyReadImageTool(imageCtx)
+      applyReadImageTool(imageCtx, resolved.readImageCapabilityAware)
     })
   }
   // One escalation API shared by the mutating tools: advertisement gating,

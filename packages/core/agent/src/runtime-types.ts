@@ -388,6 +388,10 @@ declare module '@deepseek-ai/cordis' {
      * @mode waterfall
      */
     'agent/request-error'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; provider: string; failure: LlmFailure; retryPolicy: ResolvedRetryPolicy | undefined; signal: AbortSignal }, next: () => Promise<RequestErrorAction>): Promise<RequestErrorAction>
+    /** Optional model-free context recovery before choosing a smaller verified fallback. */
+    'agent/s2-fallback-context'(this: Scoped<Agent>, payload: { agent: Agent; minContextTokens: number; signal: AbortSignal }, next: () => Promise<number | undefined>): Promise<number | undefined>
+    /** Select an eligible independent route for one failed auxiliary summary. */
+    'agent/s2-summary-route'(this: Scoped<Agent>, payload: { agent: Agent; failed: Readonly<ModelSelection>; failure: LlmFailure; minContextTokens: number; signal: AbortSignal }, next: () => Promise<ModelSelection | undefined>): Promise<ModelSelection | undefined>
     /**
      * Process-local assistant-stream publication. Chunk frames are transient;
      * the loop appends one final v2 `assistant/message` or `assistant/attempt`

@@ -35,6 +35,8 @@ import type { SessionHandle, SessionPersistence } from '@deepseek-ai/dsh-session
 import { ReactLoopAgent } from './agent.ts'
 import { inboxProjectionDefinition } from './inbox.ts'
 import { DEFAULT_MAX_PARALLEL_TOOL_CALLS } from './constants.ts'
+import { installS2ProjectPolicy } from './s2-project-policy.ts'
+import { eligibleS2Fallback, s2RouteFailure } from './s2-route-policy.ts'
 import type {} from './runtime-context.ts'
 
 /** Fiber states that cannot own or serve a new lifecycle. */
@@ -255,6 +257,16 @@ export interface Config {
    * omission defaults to {@link DEFAULT_MAX_PARALLEL_TOOL_CALLS}.
    */
   maxParallelToolCalls: Volatile<number>
+  /** Bounded continuation after output truncation; 0 keeps upstream stop behavior. */
+  maxOutputContinuations: number
+  /** Renew output-recovery allowance after a distinct committed successful tool result. */
+  s2ProgressRecovery: boolean
+  /** Enable canonical project memory selection and metadata-only S2 session receipts. */
+  s2ProjectPolicy: boolean
+  /** Enable bounded fallback across S2 owner-approved inference routes. */
+  s2RoutingPolicy: boolean
+  /** Initial-session reasoning preference; explicit model effort takes precedence. */
+  s2ReasoningMode: 'default' | 'quick' | 'deep'
   /** Agents created or resumed at plugin startup; a resumed agent records its configured route as the Session's model selection. */
   agents: (AgentOptions & {
     /** Stable config label used in logs and as the fresh combined-id prefix. */
@@ -286,13 +298,24 @@ function validateConfiguredAgents(agents: Config['agents']): void {
   }
 }
 
+/** A launcher preference cannot replace the other agent-loop settings. */
+export function resolveInitialReasoningMode(configured: Config['s2ReasoningMode'], preference: string | undefined): Config['s2ReasoningMode'] {
+  if (configured !== 'default') return configured
+  return preference === 'quick' || preference === 'deep' ? preference : 'default'
+}
+
 /** Concrete agent factory and driver service. */
 export class AgentLoop extends Service implements AgentFactory {
   static inject = ['agents', 'sessions', 'llm', 'tools', 'systemPrompt', 'sessionProjections']
 
   /** Runtime schema for declarative agents. */
-  static Config: z<{ agents?: Config['agents']; maxParallelToolCalls?: number }, Config> = z.object({
+  static Config: z<{ agents?: Config['agents']; maxParallelToolCalls?: number; maxOutputContinuations?: number; s2ProgressRecovery?: boolean; s2ProjectPolicy?: boolean; s2RoutingPolicy?: boolean; s2ReasoningMode?: Config['s2ReasoningMode'] }, Config> = z.object({
     maxParallelToolCalls: z.number().step(1).min(1).default(DEFAULT_MAX_PARALLEL_TOOL_CALLS).volatile(),
+    maxOutputContinuations: z.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(0),
+    s2ProgressRecovery: z.boolean().default(false),
+    s2ProjectPolicy: z.boolean().default(false),
+    s2RoutingPolicy: z.boolean().default(false),
+    s2ReasoningMode: z.union([z.const('default'), z.const('quick'), z.const('deep')]).default('default'),
     agents: z.array(z.object({
       id: z.string().required(),
       sessionId: z.string().min(1),
@@ -303,7 +326,7 @@ export class AgentLoop extends Service implements AgentFactory {
       cwd: z.string(),
       resumeSessionId: z.string(),
     })).default([]),
-  }) as z<{ agents?: Config['agents']; maxParallelToolCalls?: number }, Config>
+  }) as z<{ agents?: Config['agents']; maxParallelToolCalls?: number; maxOutputContinuations?: number; s2ProgressRecovery?: boolean; s2ProjectPolicy?: boolean; s2RoutingPolicy?: boolean; s2ReasoningMode?: Config['s2ReasoningMode'] }, Config>
 
   /** Validated configuration owned by the agent-loop service. */
   readonly config: Config
@@ -319,6 +342,11 @@ export class AgentLoop extends Service implements AgentFactory {
     this.config = {
       agents: applyLauncherIdentities(config.agents, ctx.get(CONFIGURED_AGENT_IDENTITIES_KEY)),
       maxParallelToolCalls: config.maxParallelToolCalls,
+      maxOutputContinuations: config.maxOutputContinuations,
+      s2ProgressRecovery: config.s2ProgressRecovery,
+      s2ProjectPolicy: config.s2ProjectPolicy,
+      s2RoutingPolicy: config.s2RoutingPolicy,
+      s2ReasoningMode: resolveInitialReasoningMode(config.s2ReasoningMode, process.env.S2_DSH_INITIAL_REASONING_MODE),
     }
     validateConfiguredAgents(this.config.agents)
     this.ownership = new FactoryOwnership(ctx.fiber)
@@ -333,6 +361,11 @@ export class AgentLoop extends Service implements AgentFactory {
     this.modelProjectionHandle = await ctx.sessionProjections.register(modelSelectionProjectionDefinition)
     this.inboxProjectionHandle = await ctx.sessionProjections.register(inboxProjectionDefinition)
     ctx.effect(() => ctx.agents.setFactory(this), 'agentLoop.setFactory()')
+    if (this.config.s2ProjectPolicy) installS2ProjectPolicy(ctx)
+    if (this.config.s2RoutingPolicy) ctx.on('agent/s2-summary-route', async ({ failed, failure, minContextTokens, signal }, next) => {
+      if (!s2RouteFailure(failure, failed)) return next()
+      return (await eligibleS2Fallback(failed, signal, new Set(), minContextTokens, true)) ?? next()
+    })
     ctx.systemPrompt.variable('provider', context => context.modelSelection?.provider ?? context.agent?.options.provider)
     ctx.systemPrompt.variable('model', context => context.modelSelection?.model ?? context.agent?.options.model)
 

@@ -461,7 +461,7 @@ export class GoalService extends TypertRemoteService {
     const current = state.goal
     if (ref.id !== current.id || ref.revision !== current.revision) {
       throw new GoalError(
-        `stale goal ref "${ref.id}" revision ${ref.revision}; current is "${current.id}" revision ${current.revision}`,
+        `stale goal ref "${ref.id}" revision ${ref.revision}; current is "${current.id}" revision ${current.revision}. No mutation applied; call get_goal, reconcile current objective and phase, then retry only if appropriate.`,
         'GOAL_STALE_REVISION',
       )
     }

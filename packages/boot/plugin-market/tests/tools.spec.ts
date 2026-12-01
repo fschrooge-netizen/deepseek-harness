@@ -209,8 +209,13 @@ it('stops waiting for a slow index when the call is cancelled, and still caches 
   first.abort(new Error('cancelled by user'))
   second.abort('plain reason')
   for (const result of await Promise.all(pending)) expect(result.isError).toBe(true)
+  // Join the pending read without cancellation, rather than assuming the parser
+  // Worker starts and finishes in Vitest's one-second polling window.
+  const shared = ctx.pluginMarket.search(URL_A, { sort: { kind: 'index' }, offset: 0, limit: 1 })
   respond(new Response(JSON.stringify(document)))
-  await vi.waitFor(() => { expect(ctx.pluginMarket.listIndexes()[0]?.title).toEqual(document.title) })
+  await shared
+  expect(ctx.pluginMarket.listIndexes()[0]?.title).toEqual(document.title)
+  expect(fetch).toHaveBeenCalledOnce()
 })
 
 it('registers the tool only while the pluginMarket service is mounted', async () => {

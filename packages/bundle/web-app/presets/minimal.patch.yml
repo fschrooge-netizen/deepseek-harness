@@ -29,6 +29,21 @@
             config:
               - id: compaction-basic
                 name: '@deepseek-ai/dsh-compaction-basic'
+                # S2 bounded compaction policy
+                config:
+                  thresholdRatio: 0.8
+                  compactionRetries: 0
+                  maxOverflowRetries: progress
+                  s2AdaptiveBudget: true
+                  modelPolicies:
+                    - provider: s2-ollama
+                      model: qwen3.5:4b
+                      headroomTokens: 1024
+                      maxTokens: 512
+                    - provider: s2-ollama
+                      model: qwen3.5:2b
+                      headroomTokens: 1024
+                      maxTokens: 512
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
           - id: persistent-shell

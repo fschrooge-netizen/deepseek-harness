@@ -27,6 +27,7 @@
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
             config:
+              readImageCapabilityAware: true
               # Set false to drop the apply_patch tool beside edit.
               applyPatch: false
           - id: tool-fs-search
@@ -44,6 +45,10 @@
                 - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@deepseek-ai/dsh-agent-preset/package.json')), 'skills')
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
+            config:
+              catalogDescriptionMaxLength: 240
+              enableSkillSearch: true
+              compactCatalog: true
           - id: command-goal
             name: '@deepseek-ai/dsh-command-goal'
           - id: tool-goal
@@ -78,6 +83,21 @@
             config:
               - id: compaction-basic
                 name: '@deepseek-ai/dsh-compaction-basic'
+                # S2 bounded compaction policy
+                config:
+                  thresholdRatio: 0.8
+                  compactionRetries: 0
+                  maxOverflowRetries: progress
+                  s2AdaptiveBudget: true
+                  modelPolicies:
+                    - provider: s2-ollama
+                      model: qwen3.5:4b
+                      headroomTokens: 1024
+                      maxTokens: 512
+                    - provider: s2-ollama
+                      model: qwen3.5:2b
+                      headroomTokens: 1024
+                      maxTokens: 512
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
               - id: tool-result-pruner

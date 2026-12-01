@@ -12,6 +12,7 @@ import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import AgentRegistry, { type Agent, type AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
 
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import { resolveInitialReasoningMode } from '../src/index.ts'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { MockAdapter, maxTokensResponse, textResponse, toolCallResponse } from './mock-adapter.ts'
 
@@ -31,7 +32,7 @@ function driverDone(agent: Agent): Promise<void> {
   return (agent as Agent & { done: Promise<void> }).done
 }
 
-async function harness(adapter: MockAdapter, persona = '') {
+async function harness(adapter: MockAdapter, persona = '', maxOutputContinuations = 0, s2ProgressRecovery = false, s2ReasoningMode: 'default' | 'quick' | 'deep' = 'default') {
   const ctx = new Context()
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SessionStore)
@@ -40,7 +41,7 @@ async function harness(adapter: MockAdapter, persona = '') {
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(NativeToolExecutor)
   await ctx.plugin(AgentRegistry)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, { agents: [], maxOutputContinuations, s2ProgressRecovery, s2ReasoningMode })
   ctx.llm.registerAdapter(['mock'], adapter)
   return ctx
 }
@@ -319,6 +320,39 @@ describe('agent loop', () => {
     await waitForIdle(ctx, agent)
 
     expect(adapter.requests[0]?.reasoningEffort).toBe(effort)
+  })
+
+  it('honors configured reasoning preference and validates the launcher preference', () => {
+    expect(resolveInitialReasoningMode('default', 'quick')).toBe('quick')
+    expect(resolveInitialReasoningMode('default', 'deep')).toBe('deep')
+    expect(resolveInitialReasoningMode('default', 'invalid')).toBe('default')
+    expect(resolveInitialReasoningMode('deep', 'quick')).toBe('deep')
+  })
+
+  it('chooses only adapter-declared efforts for a fresh task and preserves explicit choices', async () => {
+    const low = brandString<ReasoningEffortId>('low')
+    const high = brandString<ReasoningEffortId>('high')
+    const reasoning = { efforts: [{ id: low, name: 'Low' }, { id: high, name: 'High' }] }
+    for (const [mode, explicit, expected] of [
+      ['quick', undefined, low], ['deep', undefined, high], ['deep', low, low], ['default', undefined, undefined],
+    ] as const) {
+      const adapter = new MockAdapter([textResponse('done')], reasoning)
+      const ctx = await harness(adapter, '', 0, false, mode)
+      try {
+        const agent = await ctx.agentLoop.create(brandString<SessionId>('adaptive-effort'), { provider: 'mock', model: 'mock', ...explicit === undefined ? {} : { reasoningEffort: explicit } })
+        send(agent, 'inspect fixture')
+        await waitForIdle(ctx, agent)
+        expect(adapter.requests[0]?.reasoningEffort).toBe(expected)
+      } finally { await ctx.fiber.dispose() }
+    }
+    const adapter = new MockAdapter([textResponse('done')])
+    const ctx = await harness(adapter, '', 0, false, 'deep')
+    try {
+      const agent = await ctx.agentLoop.create(brandString<SessionId>('unsupported-effort'), { provider: 'mock', model: 'mock' })
+      send(agent, 'inspect fixture')
+      await waitForIdle(ctx, agent)
+      expect(adapter.requests[0]?.reasoningEffort).toBeUndefined()
+    } finally { await ctx.fiber.dispose() }
   })
 
   it('validates reasoning effort in declarative agent config', () => {
@@ -1971,5 +2005,84 @@ describe('agent loop', () => {
     expect(replayed.snapshotEvents().slice(0, agent.session.seq).map(e => e.type)).toEqual(
       agent.session.snapshotEvents().map(e => e.type))
     expect(replayed.snapshotEvents().at(-1)?.type).toBe('session/end-seed')
+  })
+})
+
+
+describe('S2 bounded output-limit continuation', () => {
+  it('continues once after truncation, uses only native tool calls and retains max-tokens evidence', async () => {
+    const adapter = new MockAdapter([
+      maxTokensResponse('incomplete tool-call text'),
+      toolCallResponse('safe1', 'probe', {}),
+      textResponse('verified continuation'),
+    ])
+    const ctx = await harness(adapter, '', 1)
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    let calls = 0
+    ctx.tools.register(defineContentToolFixture({ name: 'probe', description: 'fixture', parameters: {}, async execute() {
+      calls++
+      return [{ type: 'text', text: 'ok' }]
+    } }))
+    const agent = await ctx.agentLoop.create(brandString<SessionId>('s2-output-recovery'), { provider: 'mock', model: 'mock' })
+    const idle = waitForIdle(ctx, agent)
+    send(agent, 'go')
+    await idle
+    expect(adapter.requests).toHaveLength(3)
+    expect(calls).toBe(1)
+    expect(agent.session.snapshotEvents().findLast(e => e.type === 'turn/end')?.data).toMatchObject({ reason: { kind: 'max-tokens' } })
+  })
+
+  it('stops after one retry if output is truncated twice', async () => {
+    const adapter = new MockAdapter([maxTokensResponse('first'), maxTokensResponse('second'), textResponse('must not run')])
+    const ctx = await harness(adapter, '', 1)
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    const agent = await ctx.agentLoop.create(brandString<SessionId>('s2-output-bound'), { provider: 'mock', model: 'mock' })
+    const idle = waitForIdle(ctx, agent)
+    send(agent, 'go')
+    await idle
+    expect(adapter.requests).toHaveLength(2)
+    expect(agent.session.snapshotEvents().findLast(e => e.type === 'turn/end')?.data).toMatchObject({ reason: { kind: 'max-tokens' } })
+  })
+})
+
+describe('S2 progress-aware output recovery', () => {
+  it('continues beyond one truncation when new structured tool work is committed', async () => {
+    const adapter = new MockAdapter([
+      maxTokensResponse('first'), toolCallResponse('p1', 'probe', { file: 'a' }),
+      maxTokensResponse('second'), toolCallResponse('p2', 'probe', { file: 'b' }),
+      maxTokensResponse('third'), textResponse('done'),
+    ])
+    const ctx = await harness(adapter, '', 1, true)
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    let calls = 0
+    ctx.tools.register(defineContentToolFixture({ name: 'probe', description: 'fixture', parameters: { file: { type: 'string' } }, async execute() {
+      calls++
+      return [{ type: 'text', text: 'verified' }]
+    } }))
+    const agent = await ctx.agentLoop.create(brandString<SessionId>('s2-progress-recovery'), { provider: 'mock', model: 'mock' })
+    const idle = waitForIdle(ctx, agent)
+    send(agent, 'go')
+    await idle
+    expect(adapter.requests).toHaveLength(6)
+    expect(calls).toBe(2)
+  })
+
+  it('does not renew the recovery allowance on identical repeated tool results', async () => {
+    const adapter = new MockAdapter([
+      maxTokensResponse('first'), toolCallResponse('p1', 'probe', {}),
+      maxTokensResponse('second'), toolCallResponse('p2', 'probe', {}),
+      maxTokensResponse('third'), textResponse('must not run'),
+    ])
+    const ctx = await harness(adapter, '', 1, true)
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    ctx.tools.register(defineContentToolFixture({ name: 'probe', description: 'fixture', parameters: {}, async execute() {
+      return [{ type: 'text', text: 'unchanged' }]
+    } }))
+    const agent = await ctx.agentLoop.create(brandString<SessionId>('s2-no-progress-recovery'), { provider: 'mock', model: 'mock' })
+    const idle = waitForIdle(ctx, agent)
+    send(agent, 'go')
+    await idle
+    expect(adapter.requests).toHaveLength(5)
+    expect(agent.session.snapshotEvents().findLast(e => e.type === 'turn/end')?.data).toMatchObject({reason:{kind:'max-tokens'}})
   })
 })

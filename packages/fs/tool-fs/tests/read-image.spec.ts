@@ -911,6 +911,27 @@ describe('image admission failures', () => {
 })
 
 describe('registration surface', () => {
+  it('admits image reading only for exact image-capable routes when enabled', async () => {
+    const ctx = await setup({ toolFs: { readImageCapabilityAware: true } })
+    for (const [provider, model, expected] of [
+      ['visual', 'vision-model', true], ['visual', 'text-model', false],
+      ['visual', 'legacy-model', false], ['unregistered', 'unknown', false],
+    ] as const) {
+      const agent = agentOn(model, provider) as never
+      const admitted = await ctx.tools.resolve({ agent, modelSelection: { provider, model }, signal: testToolSignal })
+      try {
+        expect(ctx.tools.schemas(agent, admitted).some(tool => tool.name === 'read_image')).toBe(expected)
+        expect(ctx.tools.schemas(agent, admitted).some(tool => tool.name === 'read')).toBe(true)
+        if (expected) {
+          await writeFile(join(dir, 'red.png'), PNG_1X1)
+          const result = await executeToolFixture(ctx, { agent, toolSet: admitted, signal: testToolSignal, callId: brandString<ToolCallId>('capable-image-read'), name: 'read_image', arguments: { file_path: 'red.png' } })
+          expect(result.isError).toBe(false)
+          expect(result.content.some(block => block.type === 'image')).toBe(true)
+        }
+      } finally { admitted.dispose() }
+    }
+  })
+
   it('registers only read_image without text guidance', async () => {
     const ctx = await setup({ toolFs: { read: false, write: false, edit: false } })
     try {

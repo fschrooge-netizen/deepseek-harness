@@ -99,6 +99,22 @@ describe('todos projection provider', () => {
     expect(cleared?.asOfSeq).toBe(session.seq - 1)
   })
 
+  it('retains unfinished work across turn end and continuation until explicitly replaced', async () => {
+    const bench = await harness(true)
+    const session = bench.session
+    const list: TodoItem[] = [
+      { content: 'implemented', status: 'completed' },
+      { content: 'verify acceptance', status: 'pending' },
+    ]
+    session.append('turn/start', { turn: 1 })
+    session.append('todo/write', { todos: list })
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    session.append('turn/start', { turn: 2 })
+    expect((await bench.tailProjections())?.values.todos).toEqual(list)
+    session.append('todo/write', { todos: [] })
+    expect((await bench.tailProjections())?.values.todos).toEqual([])
+  })
+
   it('has no todos key when tool-todo is not composed', async () => {
     const bench = await harness(false)
     seedMessage(bench.session)

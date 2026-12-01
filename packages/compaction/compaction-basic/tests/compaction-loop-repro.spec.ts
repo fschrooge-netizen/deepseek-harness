@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import ToolResultPruner from '@deepseek-ai/dsh-compaction-tool-result-pruner'
 import { toolPairingBalancedAfter, toolPairingBalancedBefore } from '@deepseek-ai/dsh-compaction'
 import { createUserMessage, createSystemMessage, CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, resolveRetryPolicy , createMessage } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, GenerateOptions, LlmResolvedModelInfo, ResolvedRetryPolicy, StreamChunk } from '@deepseek-ai/dsh-llm'
@@ -34,7 +38,7 @@ class ReproCompactionEngine extends BasicCompactionEngine {
 /** Each call emits one tool-call until exhausted, then a final text answer. */
 class StepwiseToolAdapter extends LlmAdapter {
   calls = 0
-  constructor(private toolSteps: number) {
+  constructor(private toolSteps: number, private window = 400) {
     super()
   }
 
@@ -43,7 +47,7 @@ class StepwiseToolAdapter extends LlmAdapter {
       provider,
       id: model,
       name: model,
-      context: { contextWindow: 400 },
+      context: { contextWindow: this.window },
     })
   }
 
@@ -136,12 +140,12 @@ class OverflowRecoveryAdapter extends LlmAdapter {
   }
 }
 
-async function harness(toolSteps: number): Promise<{ ctx: Context; compact: ReproCompactionEngine }> {
+async function harness(toolSteps: number, window = 400, threshold = 0.5): Promise<{ ctx: Context; compact: ReproCompactionEngine }> {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(AgentLoop, { agents: [] })
   await ctx.plugin(TokenMeter)
-  ctx.llm.registerAdapter(['mock'], new StepwiseToolAdapter(toolSteps))
+  ctx.llm.registerAdapter(['mock'], new StepwiseToolAdapter(toolSteps, window))
   ctx.tools.register(defineContentToolFixture({
     name: 'work',
     description: 'does work',
@@ -155,7 +159,7 @@ async function harness(toolSteps: number): Promise<{ ctx: Context; compact: Repr
   const compact = new ReproCompactionEngine(ctx, {
     auto: true,
     headroomTokens: 0,
-    thresholdRatio: 0.5,
+    thresholdRatio: threshold,
     retainTokens: 50,
     maxTokens: 8192,
     compactionRetries: 1,
@@ -229,6 +233,21 @@ describe('CBR-001: a real-loop checkpoint is a valid boundary on both sides', ()
         data: { reason: { kind: 'completed' } },
       })
     } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('S2 backs off a failed summary until meaningful additional history exists', async () => {
+    const { ctx, compact } = await harness(8, 131072, 0.02)
+    const probe = vi.spyOn(compact, 'summarize').mockRejectedValue(new Error('summarization produced no text summary content'))
+    try {
+      const agent = await ctx.agentLoop.create(brandString<SessionId>('s2-pressure-backoff'), { provider: 'mock', model: 'mock' })
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'large historical input '.repeat(3000) }], source: { kind: 'user' } }))
+      await waitForIdle(ctx, agent)
+      expect(probe).toHaveBeenCalledTimes(1)
+      expect(agent.session.snapshotEvents().at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    } finally {
+      probe.mockRestore()
       await ctx.fiber.dispose()
     }
   })
@@ -612,4 +631,69 @@ describe('summary route after a switch to a model that undercounts in the estima
       await ctx.fiber.dispose()
     }
   })
+})
+
+
+it('recovers a long tool-bearing turn on an exact smaller coding route without replaying completed tools', async () => {
+  const home = mkdtempSync(join(tmpdir(), 's2-integrated-context-'))
+  const root = join(home, '.local/state/s2-deepseek')
+  mkdirSync(root, { recursive: true })
+  const lead = {provider:'s2-r0-gateway', model:'s2-free-lead'}
+  const fallback = {provider:'s2-9router-harness', model:'cf/@cf/zai-org/glm-4.7-flash'}
+  writeFileSync(join(root, 'owner-route-probes.json'), JSON.stringify({routes:[{...fallback,toolCallVerified:true,selectionVerified:true,exitCode:0,outcome:'completed',readCalls:1,toolFailures:0,verifiedAt:Date.now()/1000,requestedModels:{[fallback.provider+'/'+fallback.model]:2},reportedModels:{'@cf/zai-org/glm-4.7-flash':2}}]}))
+  vi.stubEnv('HOME', home)
+  const ctx = new Context()
+  let executions = 0
+  const payload = 'START-OF-RESULT\n' + 'fixture evidence '.repeat(18000) + '\nEND-OF-RESULT'
+  const requests: GenerateOptions[] = []
+  const adapter = new class extends LlmAdapter {
+    override resolveModel(provider:string, model:string):Promise<LlmResolvedModelInfo> {
+      return Promise.resolve({provider,id:model,name:model,context:{contextWindow:provider===lead.provider?1_000_000:32768},defaultMaxTokens:4096})
+    }
+    override async *stream(options:GenerateOptions):AsyncIterable<StreamChunk> {
+      requests.push(options)
+      if (options.purpose==='compaction') throw new Error('Unexpected summarization during model-free recovery')
+      if (options.provider===lead.provider && requests.length<=2) {
+        const id=brandString<ToolCallId>('fixture-'+requests.length)
+        yield {type:'block-start',index:0,blockType:'tool-call'}
+        yield {type:'block-end',index:0,block:{type:'tool-call',id,name:'work',arguments:JSON.stringify({i:requests.length})}}
+        yield {type:'usage',usage:{inputTokens:requests.length===1?200:80000,outputTokens:10}}
+        yield {type:'finish',reason:{kind:'tool-calls'}}
+        return
+      }
+      if (options.provider===lead.provider) {
+        yield {type:'finish',reason:{kind:'error',failure:{code:'RATE_LIMIT',message:'Isolated provider outage'}}}
+        return
+      }
+      yield {type:'block-start',index:0,blockType:'text'}
+      yield {type:'block-end',index:0,block:{type:'text',text:'Recovered without replay'}}
+      yield {type:'finish',reason:{kind:'stop'}}
+    }
+  }()
+  try {
+    await mountAgentLoopTestDependencies(ctx)
+    await ctx.plugin(AgentLoop,{agents:[],s2RoutingPolicy:true})
+    await ctx.plugin(TokenMeter)
+    ctx.llm.registerAdapter([lead.provider,fallback.provider],adapter)
+    ctx.tools.register(defineContentToolFixture({name:'work',description:'fixture work',parameters:{i:{type:'number'}},async execute(){executions++;return [{type:'text',text:executions===1?payload:'SECOND-RESULT'}]}}))
+    await ctx.plugin(ToolResultPruner,{thresholdChars:8192,headChars:4096,tailChars:1024})
+    await ctx.plugin(BasicCompactionEngine,{s2AdaptiveBudget:true,headroomTokens:1024,maxTokens:512,thresholdRatio:0.8})
+    const agent=await ctx.agentLoop.create(brandString<SessionId>('s2-integrated-context'),lead)
+    agent.followup(createUserMessage({content:[{type:'text',text:'Perform both fixture steps exactly once and finish.'}],source:{kind:'user'}}))
+    await agent.whenIdle()
+    const events=agent.session.snapshotEvents()
+    expect(events.at(-1)).toMatchObject({type:'turn/end',data:{reason:{kind:'completed'}}})
+    expect(requests.map(r=>r.provider)).toEqual([lead.provider,lead.provider,lead.provider,fallback.provider])
+    expect(executions).toBe(2)
+    expect(events.filter(e=>e.type==='compaction/prune')).toHaveLength(1)
+    expect(events.filter(e=>e.type==='compaction/summary')).toHaveLength(0)
+    const final=JSON.stringify(requests.at(-1)?.messages)
+    expect(final).toContain('START-OF-RESULT')
+    expect(final).toContain('END-OF-RESULT')
+    expect(final).toContain('SECOND-RESULT')
+    expect(final).toContain('tool result middle pruned')
+    expect(final.length).toBeLessThan(payload.length/10)
+    expect(events.some(e=>e.type==='tool/result' && e.data.message.content.some(b=>b.type==='text' && b.text===payload))).toBe(true)
+    console.info('Integrated context recovery receipt', JSON.stringify({originalToolResultChars:payload.length, failedRequestMessageChars:JSON.stringify(requests[2]?.messages).length, fallbackRequestMessageChars:final.length, executedTools:executions, replayedTools:executions-2, summaries:0}))
+  } finally {await ctx.fiber.dispose();vi.unstubAllEnvs();rmSync(home,{recursive:true,force:true})}
 })

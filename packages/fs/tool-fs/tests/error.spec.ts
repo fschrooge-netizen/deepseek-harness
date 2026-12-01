@@ -31,8 +31,17 @@ describe('remediateFsError', () => {
     expect(remedied.map(error => error.cause)).toEqual(sources)
   })
 
+  it.each(['FS_EDIT_NOT_FOUND', 'FS_AMBIGUOUS_EDIT'] as const)('provides targeted recovery for %s', code => {
+    const original = new FsError('literal match failed', code)
+    const result = remediateFsError(original, 'x')
+    expect(result.code).toBe(code)
+    expect(result.cause).toBe(original)
+    expect(result.message).toContain('refresh only the relevant source range')
+    expect(result.message).toContain('Do not repeat the unchanged edit')
+  })
+
   it('leaves other FsError codes untouched', () => {
-    const original = new FsError('no match anywhere', 'FS_EDIT_NOT_FOUND')
+    const original = new FsError('missing file', 'FS_NOT_FOUND')
     expect(remediateFsError(original, 'x')).toBe(original)
   })
 

@@ -1,0 +1,19 @@
+# Safe upstream synchronization | one WSL checkout
+Goal: receive DeepSeek upstream fixes without overwriting S2 custom code, profile configuration, provider credentials, sessions, or Captain integration.
+Canonical checkout /home/faizel/dev/deepseek-harness; current branch master. No additional worktrees, no duplicate runtime. Do not use git reset --hard, git clean, forced pull, automatic stash/pop, or unreviewed package upgrades. Never run git pull automatically at startup.
+## Separate source ownership
+- Upstream core: packages/, apps/, official build artifacts. Minimize S2 changes to these paths; maintain a documented patch inventory for unavoidable changes.
+- S2 source: s2-execution/, docs/s2/, custom plugins, scripts, tests. Prefer Cordis patches/plugins over forking core.
+- Private runtime: ~/.dsh (profiles, sessions, credentials), local launchers and service config. Never commit credentials/session data. Preserve runtime config across updates; test schema compatibility.
+- Existing dirty source: review six tracked edits (four preset YAML and two compaction files) and each untracked file individually, scan for secrets, commit reviewed S2 changes locally before integration. Do not bulk git add. Keep branch master until explicit branch-policy change.
+## Update workflow
+1. From canonical checkout run bash docs/s2/upstream-check.sh --fetch. Fetches official master into refs/s2/upstream/master only; reports divergence and overlap. No checkout, merge, reset or runtime restart.
+2. Resolve dirty tree by reviewing and locally committing authorized custom changes in logical groups; preserve existing untracked data or exclude local artifacts deliberately. Check remote provenance and branch, compare actual upstream diff. If no upstream change, stop.
+3. With clean tree and all customizations committed, record pre-update HEAD using a local recovery ref (git update-ref refs/s2/pre-update HEAD). Keep one recovery ref and the relevant private config backup outside source; no duplicate project folders.
+4. Inspect merge preview: git merge-tree --write-tree HEAD refs/s2/upstream/master (if installed Git supports it). Review overlaps in preset/compaction files and plugin APIs. If preview reports conflicts, plan resolutions; do not blindly accept theirs/ours.
+5. In an idle maintenance window, git merge --no-ff --no-commit refs/s2/upstream/master; resolve conflicts deliberately and inspect staged diff. Preserve S2 changes while incorporating compatible upstream fixes. If not viable, git merge --abort. Do not update running artifacts during an active coding job.
+6. Inspect dependency/lockfile changes; install with pinned package manager and frozen lockfile where required. Run existing recovery tests, targeted compaction/preset tests, build, native web/headless smoke, R0 inference with tool calls, Hindsight recall, permissions negative test and Captain contract regression. Record exact commands, exit codes, timings. No paid fallback. Restore previous known-good configuration and artifacts if failed.
+7. Commit reviewed merge only when checks pass; restart in idle window and verify actual release. If post-commit failure occurs, use reviewed revert or recovery ref; avoid destructive reset. Record upstream revision, local merge SHA, conflict resolutions, changed config schema, evidence and rollback in HISTORY.md.
+8. Normal launcher only starts already verified native runtime. Upstream checking may be automated; promotion is gated by test evidence and maintenance window, never an unattended destructive update.
+## Current limitations
+The check script is intentionally non-merging. Current custom tracked and untracked changes are not yet reviewed/committed. Automatic build/promotion/rollback is future work gated by real regression results. Upstream fetch requires network access; report failure without changing current HEAD.

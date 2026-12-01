@@ -285,7 +285,7 @@ function saveFailureDetail(error: AttachmentError, attachments: AttachmentStore,
  * @param ctx - the registration scope; execution uses its `fs` service plus
  *   the optional `attachments`/`llm` services.
  */
-export function applyReadImageTool(ctx: Context): void {
+export function applyReadImageTool(ctx: Context, capabilityAware = false): void {
   ctx.tools.register(defineTool({
     name: 'read_image',
     description: 'Read a PNG/JPEG/WebP/GIF file and return the image itself. '
@@ -389,5 +389,18 @@ export function applyReadImageTool(ctx: Context): void {
         locations: [{ path: args.file_path }],
       }
     },
-  }))
+  }), capabilityAware ? {
+    async when({ modelSelection, signal }) {
+      const llm = ctx.get('llm')
+      if (llm === undefined) return false
+      try {
+        const info = await llm.resolveModelInfo(modelSelection.provider, modelSelection.model, signal)
+        signal.throwIfAborted()
+        return info.inputModalities?.includes('image') === true
+      } catch {
+        signal.throwIfAborted()
+        return false
+      }
+    },
+  } : undefined)
 }

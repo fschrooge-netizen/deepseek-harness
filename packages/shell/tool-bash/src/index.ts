@@ -120,7 +120,7 @@ function validateBashArgs(args: BashToolArgs, effectiveMode: SandboxMode | undef
 
 function bashDescription(): string {
   return 'Execute a bash command (`bash -c`) and return its stdout/stderr. '
-    + 'Each call runs in a fresh shell; pass `workdir` instead of using `cd`. '
+    + 'Each call runs in a fresh shell; pass `workdir` instead of using `cd`. A settled process may exit nonzero; inspect the exit marker and verify the intended effect. Exit zero alone does not establish objective completion. '
     + `Managed \`$${DSH_ENV_PREFIX}*\` variables expose current harness environment facts. `
     + 'Long output is truncated to its tail; the full output is saved to a file whose path is reported when available. '
     + 'Provide `description` before `command` in the arguments. '

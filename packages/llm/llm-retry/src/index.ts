@@ -64,6 +64,26 @@ function localDelay(config: ResolvedRetryPolicy, retry: number, random: () => nu
   return Math.min(exponential * jitter, config.maxDelayMs)
 }
 
+/** An explicit S2 gateway preflight rejection is not a transient upstream
+ * request failure. Do not spend a full retry sequence on an already-open
+ * circuit or exhausted local ledger. Other providers and ambiguous failures
+ * retain their existing retry semantics. */
+export function s2GatewayPreflightUnavailable(provider: string, failure: LlmFailure): boolean {
+  if (provider !== 's2-r0-gateway' || !['SERVER', 'RATE_LIMIT'].includes(failure.code)) return false
+  const match = /^(?:503|429) (\{[\s\S]*\})$/.exec(failure.message.trim())
+  if (!match) return false
+  try {
+    const detail = JSON.parse(match[1]!).detail
+    return detail?.message === 'No configured AI provider is currently available.'
+      && Array.isArray(detail.upstream_failures) && detail.upstream_failures.length === 0
+      && Array.isArray(detail.attempts) && detail.attempts.length > 0
+      && detail.attempts.every((item: unknown) => typeof item === 'string'
+        && /^[a-z][a-z0-9_-]*: (?:circuit open|local quota ledger exhausted)$/.test(item))
+  } catch {
+    return false
+  }
+}
+
 function retryPolicyKey(policy: ResolvedRetryPolicy): string {
   return policy.mode === 'always'
     ? JSON.stringify([policy.mode, policy.initialDelayMs, policy.maxDelayMs, policy.jitterRatio])
@@ -195,6 +215,7 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
     if (policy === undefined) return next()
     const llmRetryProjectionHandle = await projectionReady
     if (signal.aborted || ctx.fiber.uid === null || lifetime.signal.aborted) return
+    if (s2GatewayPreflightUnavailable(provider, failure)) return next()
     if (policy.mode === 'always') {
       const fusedSignal = AbortSignal.any([signal, lifetime.signal])
       // The loop and plugin lifetime stay open until delegated recovery settles.

@@ -51,7 +51,7 @@ const UPDATE_ACTIONS: UpdateAction[] = ['edit', 'pause', 'resume', 'complete', '
 const CREATE_DESCRIPTION =
   'Create a persisted goal that keeps this session working across automatic continuation rounds. '
   + 'Use it when the direct human request is a long-running objective, even if the user did not say "goal"; '
-  + 'not for single-turn work.'
+  + 'not for single-turn work. For authorized long-running work call get_goal first; if no goal exists, create it before trying update_goal. Never invent an id or revision.'
 
 const GET_DESCRIPTION = 'Read the current session goal, including the id and revision that update_goal requires.'
 
@@ -116,7 +116,7 @@ function guidance(blockedAfter: number): string {
   return 'create_goal may infer goal intent from a direct human request in any language. '
     + 'After session resume or fork, an active goal is disarmed: when '
     + 'a human asks to continue or resume in any wording or language, use update_goal action '
-    + 'resume to rearm it. Mark complete only when the objective is actually achieved. Mark '
+    + 'resume to rearm it. A successful turn is not a completed objective. Keep partial work active; verify all acceptance requirements. Never guess or blindly retry a stale revision. Mark '
     + `blocked only after the same blocking condition persists for at least ${blockedAfter} `
     + 'consecutive goal rounds, and report that concrete condition in blocked_reason; difficulty, uncertainty, '
     + 'or useful remaining work is not blocked.'
@@ -237,7 +237,7 @@ export function apply(ctx: Context, config: Config): void {
     description: 'Update the current goal.',
     parameters: {
       goal_id: { type: 'string', required: true, description: 'Exact id returned by get_goal.' },
-      revision: { type: 'number', required: true, description: 'Exact positive revision returned by get_goal.' },
+      revision: { type: 'number', description: 'Exact positive revision from the latest get_goal or update result. Omission never authorizes a mutation.' },
       action: {
         type: 'string',
         required: true,
@@ -255,6 +255,14 @@ export function apply(ctx: Context, config: Config): void {
     output: GOAL_OUTPUT,
     execute(args, exec) {
       const execution = goalToolExecution(ctx, exec)
+      if (args.revision === undefined) {
+        const current = ctx.goals.get(execution.agent)
+        throw new HarnessError(
+          'Missing revision; no mutation applied. Current state: ' + JSON.stringify(goalValue(current))
+          + '. Reconcile objective and retry with exact id and revision if appropriate.',
+          'GOAL_TOOL_INVALID_UPDATE',
+        )
+      }
       const ref = goalRef(args.goal_id, args.revision)
       if (args.action === 'edit') {
         requireDirectHuman(ctx, execution)

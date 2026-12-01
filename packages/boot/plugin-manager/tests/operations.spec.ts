@@ -1045,6 +1045,27 @@ it.each(['cli', 'service'] as const)('uses the %s environment and interaction po
   expect(options.stderr).toBe(execution === 'cli' ? 'inherit' : 'pipe')
 })
 
+it.each(['cli', 'service'] as const)('removes the outer npm allow-scripts flag from %s project installs', async (execution) => {
+  const { context } = fixture()
+  const names = ['npm_config_allow_scripts', 'NPM_CONFIG_ALLOW_SCRIPTS', 'npm_config_ignore_scripts']
+  const originals = names.map(name => process.env[name])
+  onTestFinished(() => {
+    names.forEach((name, index) => {
+      const original = originals[index]
+      if (original === undefined) Reflect.deleteProperty(process.env, name)
+      else process.env[name] = original
+    })
+  })
+  process.env.npm_config_allow_scripts = 'outer-invocation-fixture'
+  process.env.NPM_CONFIG_ALLOW_SCRIPTS = 'outer-invocation-fixture'
+  process.env.npm_config_ignore_scripts = 'true'
+  await runPluginCommand(context, ['approve-builds'], { execution, outputBytes: 100 })
+  const options = command.run.mock.calls[0]?.[2] as { env: NodeJS.ProcessEnv }
+  expect(options.env.npm_config_allow_scripts).toBeUndefined()
+  expect(options.env.NPM_CONFIG_ALLOW_SCRIPTS).toBeUndefined()
+  expect(options.env.npm_config_ignore_scripts).toBe('true')
+})
+
 it('settles inherited CLI descriptors without requiring captured streams', async () => {
   const { context } = fixture()
   command.run.mockImplementationOnce(() => Object.assign(

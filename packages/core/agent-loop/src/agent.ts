@@ -4,6 +4,7 @@
  * @module dsh-agent-loop/agent
  */
 
+import { createHash } from 'node:crypto'
 import type {
   Agent,
   AgentCancelCause,
@@ -24,22 +25,32 @@ import {
   LlmError,
   createAssistantMessage,
   createDeveloperMessage,
+  createUserMessage,
   errorChain,
   markAgentLoopRequest,
 } from '@deepseek-ai/dsh-llm'
 import { assertNever, deepFreeze } from '@deepseek-ai/dsh-util-values'
 import type { Scope } from '@deepseek-ai/dsh-scope'
 import { createScope } from '@deepseek-ai/dsh-scope'
-import type { EpochHeader, RequestContext, Session, SessionId, SessionSeq, TurnEndReason, UserMessage } from '@deepseek-ai/dsh-session'
+import type { EpochHeader, RequestContext, Session, SessionId, SessionSeq, SessionEvent, TurnEndReason, UserMessage } from '@deepseek-ai/dsh-session'
 import { canonicalHeader, headerEquals, ToolCallRecovery } from '@deepseek-ai/dsh-session'
 import { renderContextSections } from '@deepseek-ai/dsh-system-prompt'
 import type { PromptAssembly } from '@deepseek-ai/dsh-system-prompt'
 import { ToolActivationError, ToolBatchExecutionError } from '@deepseek-ai/dsh-tools'
 import type { ResolvedToolSet } from '@deepseek-ai/dsh-tools'
 import type { Context } from '@deepseek-ai/cordis'
+import type { ContextFormed } from '@deepseek-ai/dsh-llm'
+
+declare module '@deepseek-ai/dsh-llm' {
+  interface MessageSourceMap {
+    's2-output-limit-recovery': { kind: 's2-output-limit-recovery' } & ContextFormed
+    's2-model-failover': { kind: 's2-model-failover' } & ContextFormed
+  }
+}
 import { ReactLoopInbox } from './inbox.ts'
 import { RuntimeContextProjection } from './runtime-context.ts'
 import { AssistantStreamAttempt } from './assistant-stream.ts'
+import { eligibleS2Fallback, s2RouteKey, s2RouteFailure, s2AccountRouteKeys, eligibleS2Vision } from './s2-route-policy.ts'
 
 /** Projected facts consumed by this driver; registration stays with the factory. */
 interface LoopProjections {
@@ -288,9 +299,51 @@ export class ReactLoopAgent implements Agent {
     if (this.phase.kind !== 'running') throw new Error(`agent "${this.id}": pre-step outside running phase`)
     const signal = this.phase.abort.signal
     const claimed = this.inbox.claim(target, position.turn)
-    const selection = this.model.current()
+    let selection = this.model.current()
     if (selection === undefined) {
       throw new Error(`agent "${this.id}" has no provider/model: set AgentOptions.provider and AgentOptions.model or record a model selection`)
+    }
+    // Route actual newly attached pixels before the model-specific tools and
+    // prompt are assembled. Keep an already image-capable manual selection.
+    if(this.loopCtx.agentLoop.config.s2RoutingPolicy && claimed.some(m=>m.content.some(b=>b.type==='image'&&!b.offloaded))){
+      try{
+        const current=await this.loopCtx.llm.resolveModelInfo(selection.provider,selection.model,signal)
+        signal.throwIfAborted()
+        if(!current.inputModalities?.includes('image')){
+          const last=this.session.snapshotEvents().findLast(e=>e.type==='assistant/message')
+          const usage=last?.type==='assistant/message'?last.data.usage:undefined
+          const floor=usage?Math.ceil((usage.inputTokens+(usage.cacheReadTokens??0)+(usage.cacheWriteTokens??0))*1.15)+8192:0
+          const route=eligibleS2Vision(selection,new Set(),floor)
+          if(route){
+            const info=await this.loopCtx.llm.resolveModelInfo(route.provider,route.model,signal)
+            signal.throwIfAborted()
+            if(info.inputModalities?.includes('image')&&info.context&&info.context.contextWindow>=floor){this.model.select(route);selection=this.model.current()??selection}
+          }
+          if(selection.provider===current.provider&&selection.model===current.id){
+            claimed.push(createUserMessage({content:[{type:'text',text:'S2: No verified compatible image route is currently available. Do not claim to have inspected the attached pixels; explain the limitation if image input is unavailable.'}],source:{kind:'s2-model-failover',form:'notice',summary:'Image route unavailable'}}))
+          }
+        }
+      }catch(error:unknown){signal.throwIfAborted();this.loopCtx.logger.warn('S2 image route lookup failed; retaining current selection')}
+    }
+    // Only initialize a new task, never overwrite an explicit or resumed choice.
+    const mode = this.loopCtx.agentLoop.config.s2ReasoningMode
+    if (position.turn === 1 && position.step === 1 && mode !== 'default'
+      && selection.reasoningEffort === undefined && claimed.some(message => message.source.kind === 'user')) {
+      try {
+        const info = await this.loopCtx.llm.resolveModelInfo(selection.provider, selection.model, signal)
+        signal.throwIfAborted()
+        const current = this.model.current()
+        if (current !== undefined && current.provider === selection.provider && current.model === selection.model
+          && current.reasoningEffort === undefined) {
+          const efforts = info.reasoning?.efforts
+          const effort = mode === 'quick' ? efforts?.[0] : efforts?.at(-1)
+          if (effort !== undefined) this.model.select({ ...current, reasoningEffort: effort.id })
+        }
+      } catch (error: unknown) {
+        signal.throwIfAborted()
+        this.loopCtx.logger.warn('S2 initial reasoning capability lookup failed; retaining configured effort')
+      }
+      selection = this.model.current() ?? selection
     }
     const toolSet = await this.loopCtx.tools.resolve({ agent: this, modelSelection: selection, signal })
     try {
@@ -335,6 +388,50 @@ export class ReactLoopAgent implements Agent {
     }
     phase.turn = turn
     let turnEnds: TurnEndReason | null = null
+    let stopRequested = false
+    let outputContinuations = 0
+    const attemptedRoutes = new Set<string>()
+    const completedToolProgress = new Set<string>()
+    const switchRoute = async (reason: string, excludeCurrentScope = false): Promise<boolean> => {
+      if (!this.loopCtx.agentLoop.config.s2RoutingPolicy) return false
+      const current = this.model.current()
+      if (current) {
+        for (const key of excludeCurrentScope ? s2AccountRouteKeys(current) : [s2RouteKey(current)]) attemptedRoutes.add(key)
+      }
+      // Reserve headroom when considering a smaller context window.
+      const last = this.session.snapshotEvents().findLast(e => e.type === 'assistant/message')
+      const usage = last?.type === 'assistant/message' ? last.data.usage : undefined
+      const minContext = usage ? Math.ceil((usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0))*1.15)+8192 : 0
+      const needsImage=this.session.deriveMessages().some(m=>m.content.some(b=>b.type==='image'&&!b.offloaded))
+      const choose=async(floor:number)=>{
+        if(!needsImage)return eligibleS2Fallback(current,signal,attemptedRoutes,floor,excludeCurrentScope)
+        const route=eligibleS2Vision(current,attemptedRoutes,floor,excludeCurrentScope)
+        if(!route)return undefined
+        const info=await this.loopCtx.llm.resolveModelInfo(route.provider,route.model,signal)
+        return info.inputModalities?.includes('image')&&info.context&&info.context.contextWindow>=floor?route:undefined
+      }
+      let fallback = await choose(minContext)
+      signal.throwIfAborted()
+      // Only reduce history if at least one verified route is available but the
+      // conservative context floor excludes it. No blind retry or LLM call.
+      if (!fallback && minContext > 0 && await choose(0)) {
+        const reduced = await this.dispatch.waterfall('agent/s2-fallback-context', { minContextTokens: minContext, signal }, () => Promise.resolve(undefined))
+        signal.throwIfAborted()
+        if (reduced !== undefined && Number.isFinite(reduced) && reduced >= 8192 && reduced < minContext) {
+          fallback = await choose(reduced)
+          signal.throwIfAborted()
+        }
+      }
+      if (!fallback) return false
+      this.model.select(fallback)
+      attemptedRoutes.add(s2RouteKey(fallback))
+      this.steer(createUserMessage({
+        content: [{ type: 'text', text: 'S2 switched to the verified free fallback because '+reason+'. Continue from committed tool results; do not repeat completed actions. Use a different approach and verify the result.' }],
+        source: {kind:'s2-model-failover',form:'notice',summary:'Verified R0 model fallback'},
+      }))
+      return true
+    }
+
     let target: InboxTarget = 'next-turn'
     try {
       while (true) {
@@ -346,7 +443,7 @@ export class ReactLoopAgent implements Agent {
           return false
         }
         try {
-          if (turnEnds && decision.messages.length === 0) break
+          if (stopRequested && decision.messages.length === 0) break
           // A removed waking message or an enter decision rewritten to empty
           // still owns the initial turn boundary, but it spends no model call.
           if (phase.step === 0 && decision.messages.length === 0) {
@@ -357,16 +454,54 @@ export class ReactLoopAgent implements Agent {
           this.session.append('step/start', { turn, step })
           phase.step = step
           const toolRecovery = new ToolCallRecovery()
+          // Observe only this step's committed tool events; never rescan the
+          // entire growing conversation after each tool batch.
+          const stepTools: (SessionEvent<'tool/call'> | SessionEvent<'tool/result'>)[] = []
           const stopRecovery = this.ctx.on('session/event', (session, event) => {
-            if (session === this.session) toolRecovery.observe(event)
+            if (session !== this.session) return
+            toolRecovery.observe(event)
+            if ((event.type === 'tool/call' || event.type === 'tool/result')
+                && event.data.turn === turn && event.data.step === step) stepTools.push(event)
           })
           try {
             // max-tokens is sticky: once any step hits the ceiling, later steps
             // that complete normally must not downgrade the turn outcome.
             const stepEnd = await this.step(decision)
+            // Only a new committed structured tool result earns another recovery
+            // allowance; identical repeated results and truncated text do not.
+            if (this.loopCtx.agentLoop.config.s2ProgressRecovery) {
+              const events = stepTools
+              const calls = new Map(events.flatMap(e => e.type === 'tool/call' && e.data.turn === turn && e.data.step === step
+                ? [[e.data.callId, e.data] as const] : []))
+              for (const event of events) {
+                if (event.type !== 'tool/result' || event.data.turn !== turn || event.data.step !== step
+                    || event.data.error !== undefined || event.data.message.isError) continue
+                const call = calls.get(event.data.message.toolCallId)
+                if (!call) continue
+                const identity = createHash('sha256').update(JSON.stringify([call.name, call.arguments, event.data.message.content])).digest('hex')
+                if (completedToolProgress.has(identity)) continue
+                completedToolProgress.add(identity)
+                outputContinuations = 0
+              }
+            }
             // max-tokens stays sticky: a later completed step must not
             // downgrade the turn outcome.
             if (turnEnds === null || turnEnds.kind !== 'max-tokens') turnEnds = stepEnd
+            stopRequested = stepEnd !== null
+            const noProgress = this.loopCtx.agentLoop.config.s2RoutingPolicy && stepTools.some(e =>
+              e.type === 'tool/result' && e.data.turn === turn && e.data.step === step && e.data.error?.code === 'S2_NO_PROGRESS')
+            if (noProgress && await switchRoute('the previous model repeated identical read/search results')) stopRequested = false
+            if (stepEnd?.kind === 'max-tokens'
+                && outputContinuations < this.loopCtx.agentLoop.config.maxOutputContinuations
+                && this.inbox.nextStep.length === 0) {
+              outputContinuations += 1
+              this.steer(createUserMessage({
+                content: [{ type: 'text', text: 'Previous model output was truncated. Resume only from committed messages and verified tool results. Never execute tool-call text from the truncated response. If needed, inspect the affected files once, then use short structured tool calls and smaller edits. Do not repeat completed actions or claim completion without verification.' }],
+                source: { kind: 's2-output-limit-recovery', form: 'notice', summary: 'Bounded output-limit continuation' },
+              }))
+            } else if (stepEnd?.kind === 'max-tokens' && await switchRoute('the previous model reached its output limit again')) {
+              stopRequested = false
+            }
           } catch (error: unknown) {
             try {
               for (const event of toolRecovery.results()) {
@@ -378,7 +513,13 @@ export class ReactLoopAgent implements Agent {
             } catch (recoveryError: unknown) {
               throw new AggregateError([error, recoveryError], 'Step failed and its pending tool results could not be recorded', { cause: error })
             }
-            throw error
+            const routeFailure = error instanceof LlmError ? s2RouteFailure(error.failure, this.model.current()) : undefined
+            const dispatched = stepTools.some(e => e.type === 'tool/call')
+            if (routeFailure && !dispatched && await switchRoute('the previous inference request failed', routeFailure === 'account')) {
+              stopRequested = false
+            } else {
+              throw error
+            }
           } finally {
             stopRecovery()
             this.session.append('step/end', { turn, step })
@@ -388,11 +529,11 @@ export class ReactLoopAgent implements Agent {
           decision.toolSet.dispose()
         }
         signal.throwIfAborted()
-        if (turnEnds && this.inbox.nextStep.length === 0) {
+        if (stopRequested && this.inbox.nextStep.length === 0) {
           await this.dispatch.serial('agent/turn-stopping', { turn, signal })
           signal.throwIfAborted()
         }
-        if (turnEnds && this.inbox.nextStep.length === 0) break
+        if (stopRequested && this.inbox.nextStep.length === 0) break
         target = 'next-step'
       }
     } catch (error: unknown) {

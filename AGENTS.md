@@ -190,3 +190,31 @@ Docs accompany every code change: update affected README and JSDoc contracts tog
 ## Vendoring policy
 
 `vendor/` packages are pinned source copies (manifest with upstream SHAs in [vendor/README.md](vendor/README.md)). Update via the sync procedure there; re-apply or retire the logged local modifications; rerun `pnpm run test && pnpm run build`.
+
+## S2 DeepSeek maintenance authorization (2026-11-28)
+- The owner authorizes stopping and restarting the local DeepSeek runtime whenever required for development, builds, testing or repairs without another approval request, unless the owner explicitly says not to interrupt it. Restore the local preview after maintenance when artifacts are usable; do not change production approval or delete sessions. Avoid redundant work solely to preserve runtime uptime.
+
+## Master plan operational usability
+Update both formal acceptance and the operational usability register in docs/s2/MASTER-PLAN.md for affected requirements after each batch. READY means verified scope usable normally; USABLE means usable with known limitations/manual checks; RESTRICTED means use only named verified paths; NOT READY means do not rely on the requirement. Keep what works, limitations, and recommended workaround specific to current evidence. Do not turn partial acceptance into a blanket unusable rating or equate usability with production approval.
+
+## S2 owner adaptive execution policy (2026-11-28)
+- Ordinary owner-operated DeepSeek work defaults to full access and no prompts, independent of workspace, task classification and formal acceptance. Read-only, confined and exact-file review are explicit optional modes.
+- Retain genuine evidence-based fixes: identical-result no-progress detection, structured native tool calls, durable reduced context before overflow retry, current user instruction retention, cancellation, distinct eligible R0 route failover, actual exit/test/artifact receipts and accurate analytics. Never replay committed mutations or execute truncated textual tool markup.
+- Remove arbitrary S2 job/prompt/workflow ceilings; use native engine capacity, resource-aware admission and progress checks. No S2 total-duration cutoff for ordinary jobs. Do not make claims of unlimited hardware, provider output or upstream quotas. Same-workspace write coordination and native maintenance locks are conflict prevention, not permission boundaries.
+- Keep owner authentication, OS elevation, zero-paid-inference policy, project memory identity and independently verified production release separate from local usability. Do not block local read-only scans or local work solely due unrelated production acceptance.
+- Every remaining limit must have an explicit reason, evidence, scope and workaround; do not silently restore old caps. Report unverified live behavior and source vs compiled runtime status accurately.
+
+- Phase 2: use native durable goals and same-session continuation for substantial autonomous objectives; persist task/checkpoint evidence in the existing project plan; reconcile completed side effects before resume. Prefer evidence-backed free routing and tool selection. See ~/dev/deepseek-harness/docs/s2/MASTER-PLAN.md (Phase 2). Do not blindly rearm unrelated sessions.
+- Owner-provided disposable DeepSeek session exports are Harness performance/reliability evidence only. Fix Harness execution, not generated test assets; do not infer product acceptance requirements. Measure subsequent tests against verified baseline.
+
+## Owner development policy — 28 November 2026 (supersedes conflicting earlier project instructions)
+Primary objective: make implemented functionality available for the owner's iterative testing as quickly as possible. The owner accepts incomplete and broken features during testing, including on owner-authorized online deployments. Report defects and test results accurately; do not invent extra development-readiness approvals or withhold unrelated working features merely because the full master plan or regression suite is incomplete. Follow the owner's requested scope and existing authorized operational procedures. Free providers are preferred, not a universal hard spending restriction; the owner chooses providers and manages expenditure. Do not add unsolicited spending locks or cost-monitoring requirements. Do not silently select paid services on the owner's behalf. When a deployment is requested, include all accumulated intended changes, preserve private information and authentication, and report actual failures. This policy does not itself modify existing runtime controls, grant new permissions, override protected execution boundaries, or authorize unrelated operations. Existing application restrictions must be reviewed through authorized maintenance procedures, not circumvented. Do not claim completion without actual evidence.
+
+## S2 real-session execution guidance (2026-11-30)
+- Distinguish turn completion, objective completion, partial implementation and blockers. A settled shell process may exit nonzero; exit zero proves only that command. Preserve unfinished acceptance checks in the durable goal and project ledger across resume.
+- Refresh only the failed edit target range; use exact current text and a unique anchor. Reuse confirmed findings. Narrate significant decisions, blockers and verified outcomes, not repeated context.
+- For browser acceptance, exercise requested routes and actual user interaction with existing Playwright, desktop and 390px mobile, capture console/network failures and assertions. Read-only browser-qa proves visibility and overflow only. Use isolated fixtures for writes.
+
+## S2 permanent fork workflow (2026-12-01)
+- The canonical development branch is s2-harness-development, tracking origin/s2-harness-development on the owner fork. Keep the upstream remote for explicit upstream synchronization. Do not switch to master for routine work or create another checkout.
+- At the end of each development batch, review the diff, exclude credentials and private runtime artifacts, run relevant checks, commit intended changes and push to origin. Preserve unrelated changes and report only actionable blockers. Never force-push or commit secrets. Report commit SHA, push result, and outstanding work.

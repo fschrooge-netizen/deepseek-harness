@@ -333,7 +333,14 @@ export async function runProfilePnpm(
       output = output.subarray(output.length - options.outputBytes)
     }
   }
-  const environment = { ...(options.execution === 'cli' ? process.env : scrubbedParentEnv()), ...options.env }
+  const parentEnvironment = options.execution === 'cli' ? { ...process.env } : scrubbedParentEnv()
+  // npm's invocation-local allow-scripts flag is rejected by npm 11 in the
+  // nested project install used by pnpm's Git prepare. The profile's exact
+  // allowBuilds entries and project-level npm policy remain authoritative.
+  for (const name of Object.keys(parentEnvironment)) {
+    if (name.toLowerCase().replaceAll('-', '_') === 'npm_config_allow_scripts') Reflect.deleteProperty(parentEnvironment, name)
+  }
+  const environment = { ...parentEnvironment, ...options.env }
   const restore = async (): Promise<void> => {
     for (const file of savedFiles) {
       if (file.text === undefined) await rm(file.path, { force: true })

@@ -11,6 +11,8 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { CompactionId } from '@deepseek-ai/dsh-compaction/types'
 import { toolPairingBalancedAfter, toolPairingBalancedBefore } from '@deepseek-ai/dsh-compaction'
 import {
+  adaptiveHeadroom,
+  adaptiveSummaryTokens,
   resolveCompactSpec,
   resolveConfig,
   resolveTargetPolicy,
@@ -328,6 +330,16 @@ describe('compact configuration and defaults', () => {
       auto: true,
     })
     expect(Object.isFrozen(resolved)).toBe(true)
+  })
+
+  it('adapts cloud and small-window budgets without inventing provider output capacity', () => {
+    expect(adaptiveHeadroom(65536, 32768, 4096)).toBe(4096)
+    expect(adaptiveHeadroom(65536, 131072, 8192)).toBe(8192)
+    expect(adaptiveHeadroom(1024, 8192, 1024)).toBe(1024)
+    expect(adaptiveSummaryTokens(65536, 4096, 64000)).toBe(4096)
+    expect(adaptiveSummaryTokens(65536, 8192, 8000)).toBe(2000)
+    expect(adaptiveSummaryTokens(512, 1024, 12000)).toBe(512)
+    expect(resolveConfig({s2AdaptiveBudget: true}).s2AdaptiveBudget).toBe(true)
   })
 
   it('defaults summary generation to headroom and preserves explicit caps', () => {
@@ -988,6 +1000,22 @@ describe('optional model-free tool-result pruning', () => {
     expect(session.surface.replaceGeneration).toBe(1)
   })
 
+  it('reduces the failover budget only after durable model-free pruning', async () => {
+    const ctx = createContext(131072)
+    void new ToolResultPruner(ctx, pruneConfig)
+    const compact = new TestCompactionEngine(ctx, { auto: true, s2AdaptiveBudget: true })
+    const session = oversizedToolResult()
+    const before = ctx.tokenMeter.measure(session).totalTokens
+    const floor = Math.ceil(before*1.15)+8192
+    const dispatch = agentEvents(ctx, agent(session, MODEL))
+    const reduced = await dispatch.waterfall('agent/s2-fallback-context', { minContextTokens: floor, signal: SIGNAL }, () => Promise.resolve(undefined))
+    expect(reduced).toBeLessThan(floor)
+    expect(reduced).toBeGreaterThanOrEqual(Math.ceil(ctx.tokenMeter.measure(session).totalTokens*1.15)+8192)
+    expect(session.surface.replaceGeneration).toBe(1)
+    expect(compact.calls).toHaveLength(0)
+    await expect(dispatch.waterfall('agent/s2-fallback-context', { minContextTokens: reduced!, signal: SIGNAL }, () => Promise.resolve(undefined))).resolves.toBeUndefined()
+  })
+
   it('summarizes the pruned surface when pruning is insufficient', async () => {
     const ctx = createContext(2_000)
     void new ToolResultPruner(ctx, pruneConfig)
@@ -1417,6 +1445,29 @@ async function summarizerHarness(
 }
 
 describe('default one-shot summarizer', () => {
+  it('recovers one failed adaptive summary on a verified alternative without changing conversation selection', async () => {
+    const {ctx,compact,adapter}=await summarizerHarness([], {kind:'error',failure:{code:'RATE_LIMIT',message:'fixture quota'}},MODEL,{auto:false,s2AdaptiveBudget:true,maxTokens:512})
+    onTestFinished(()=>ctx.fiber.dispose())
+    const alternate=new class extends ScriptedAdapter {
+      override resolveModel(provider:string,model:string):Promise<LlmResolvedModelInfo>{return Promise.resolve({provider,id:model,name:model,context:{contextWindow:32768},defaultMaxTokens:256})}
+    }([{type:'text',text:'RECOVERED CHECKPOINT'}])
+    ctx.llm.registerAdapter(['alternate'],alternate)
+    const choose=vi.fn(async()=>({provider:'alternate',model:'alternate'}))
+    ctx.on('agent/s2-summary-route',choose)
+    const session=conversation(1);const owner=agent(session,MODEL);const header=session.requestHeader()
+    const result=await compact.runSummarize(promptInput('verified prior work'),owner,SIGNAL)
+    expect(result).toMatchObject({provider:'alternate',model:'alternate',summary:[{type:'text',text:'RECOVERED CHECKPOINT'}],maxTokens:256})
+    expect(choose).toHaveBeenCalledTimes(1)
+    expect(adapter.lastOptions?.messages).toEqual(alternate.lastOptions?.messages)
+    expect(session.requestHeader()).toEqual(header)
+  })
+  it('does not override explicitly configured summary routes on failure',async()=>{
+    const {ctx,compact}=await summarizerHarness([],{kind:'error',failure:{code:'RATE_LIMIT',message:'fixture quota'}},MODEL,{auto:false,s2AdaptiveBudget:true,summarizationProvider:MODEL,summarizationModel:MODEL,maxTokens:512})
+    onTestFinished(()=>ctx.fiber.dispose());const choose=vi.fn(async()=>({provider:'alternate',model:'alternate'}));ctx.on('agent/s2-summary-route',choose)
+    await expect(compact.runSummarize(promptInput('history'),agent(conversation(1),MODEL),SIGNAL)).rejects.toMatchObject({code:'RATE_LIMIT'})
+    expect(choose).not.toHaveBeenCalled()
+  })
+
   it.each([undefined, '', 'SYSTEM HEAD\n精确前缀\n'])('preserves the routed prefix through region summarization with system %j', async (system) => {
     const { adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }])
     const session = conversation(3, undefined, system)
@@ -2428,6 +2479,20 @@ describe('automatic listener and loader composition', () => {
     await expect(recover(ctx, agent(session, MODEL), overflow())).resolves.toBe(false)
   })
 
+  it('progress mode retries only on a measured durable context reduction', async () => {
+    const ctx = createContext()
+    const compact = new TestCompactionEngine(ctx, { maxOverflowRetries: 'progress' })
+    const session = conversation(3, 'long history '.repeat(300))
+    const owner = agent(session, MODEL)
+    const before = ctx.tokenMeter.measure(session).totalTokens
+    expect(await recover(ctx, owner, overflow())).toBe(true)
+    const after = ctx.tokenMeter.measure(session).totalTokens
+    expect(after).toBeLessThan(before)
+    const compactSpy = vi.spyOn(compact, 'compactIfNeeded').mockResolvedValue(null)
+    expect(await recover(ctx, owner, overflow())).toBe(false)
+    expect(compactSpy).toHaveBeenCalledOnce()
+  })
+
   it('honors retry caps and ignores non-context failures', async () => {
     const ctx = createContext()
     const compact = new TestCompactionEngine(ctx, { maxOverflowRetries: 1 })
@@ -2471,7 +2536,9 @@ describe('automatic listener and loader composition', () => {
     const generation = session.surface.replaceGeneration
 
     expect(await recover(ctx, agent(session, MODEL), overflow(), controller.signal)).toBe(false)
-    expect(session.surface.replaceGeneration).toBe(generation + 1)
+    expect(session.surface.replaceGeneration).toBe(generation)
+    expect(session.snapshotEvents().filter(event => event.type === 'compaction/summary')).toHaveLength(0)
+    expect(session.snapshotEvents().filter(event => event.type === 'compaction/end')).toHaveLength(1)
   })
 
   it('maxOverflowRetries:0 disables recovery without disabling post-step pressure', async () => {

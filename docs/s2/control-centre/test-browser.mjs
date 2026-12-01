@@ -1,0 +1,86 @@
+import {chromium} from '../../../node_modules/.pnpm/playwright@1.61.1/node_modules/playwright/index.mjs';
+import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
+import {homedir} from 'node:os';
+import {join} from 'node:path';
+const root=join(homedir(),'.local/state/s2-deepseek/control-centre');
+const token=readFileSync(join(root,'access.token'),'utf8').trim();
+const out=join(root,'browser-acceptance');
+mkdirSync(out,{recursive:true,mode:0o700});
+const browser=await chromium.launch({headless:true,executablePath:join(homedir(),'.cache/ms-playwright/chromium_headless_shell-1208/chrome-headless-shell-linux64/chrome-headless-shell')});
+let results=[];
+try{
+ for(const viewport of [{width:1440,height:900},{width:390,height:844}]){
+  const context=await browser.newContext({viewport});
+  const page=await context.newPage();const errors=[];
+  page.on('pageerror',()=>errors.push('pageerror'));
+  page.on('console',m=>{if(m.type()==='error')errors.push('console-error')});
+  try{
+   await page.goto('http://127.0.0.1:3081/#'+token,{waitUntil:'domcontentloaded',timeout:20000});
+   await page.waitForFunction(()=>document.querySelectorAll('.req').length===43,{},{timeout:25000});
+   const noLeak=await page.evaluate(()=>!location.hash);
+   const initial=await page.locator('.req').count();
+   const disabled=await page.locator('#launch').isDisabled();
+   const expected=await page.evaluate(async()=>{const r=await fetch('/api/status',{headers:{Authorization:'Bearer '+sessionStorage.getItem('s2-control-token')}});return r.json()});
+   const progressMetrics=await page.evaluate(()=>Object.fromEntries(['coverage','usability','acceptance'].map(k=>{const id=k==='acceptance'?'':k+'-';const bar=document.getElementById(id+'progress');return [k,{percent:document.getElementById(id+'percent').textContent,value:bar.value,max:bar.max}]})));
+   const total=expected.rows.length,covered=(expected.counts.PASS||0)+(expected.counts.PARTIAL||0),usable=(expected.usabilityCounts.READY||0)+(expected.usabilityCounts.USABLE||0),accepted=expected.counts.PASS||0;
+   const progressMetricsOK=[['coverage',covered],['usability',usable],['acceptance',accepted]].every(([key,value])=>progressMetrics[key].percent===(100*value/total).toFixed(1)+'%'&&progressMetrics[key].value===value&&progressMetrics[key].max===total);
+   const usabilityBadges=await page.locator('#requirements .req-statuses .pill').count();
+   await page.locator('#usability-filter').selectOption('NOT READY');
+   const notReady=await page.locator('#requirements .req').count();
+   const notReadyMatches=notReady===expected.usabilityCounts['NOT READY'];
+   await page.locator('#usability-filter').selectOption('RESTRICTED');
+   const restrictedMatches=await page.locator('#requirements .req').count()===expected.usabilityCounts.RESTRICTED;
+   await page.locator('#usability-filter').selectOption('all');
+   const planOverflow=await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth+2);
+   await page.screenshot({path:join(out,viewport.width+'-plan.png'),timeout:10000});
+   await page.locator('#search').fill('DSH-003');
+   await page.locator('.req summary').filter({hasText:'DSH-003'}).click();
+   const detail=await page.locator('.req[open] pre').first().textContent();
+   const detailed=detail.includes('Detailed implementation')&&detail.includes('T09');
+   const usabilityDetail=(await page.locator('.req[open] .detail').first().textContent()).includes('RECOMMENDED WORKAROUND');
+   await page.locator('#search').fill('');
+   await page.locator('#filter').selectOption('PASS');
+   const passed=await page.locator('.req').count();
+   await page.locator('[data-tab="ops"]').click();
+   const actionCount=await page.locator('#operations button').count();
+   const disabledUpdate=await page.getByRole('button',{name:'Apply reviewed update'}).isDisabled();
+   const disabledPromote=await page.getByRole('button',{name:'Promote release'}).isDisabled();
+   const overflowOps=await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth+2);
+   await page.screenshot({path:join(out,viewport.width+'-operations.png'),timeout:10000});
+   await page.locator('[data-tab="capabilities"]').click();
+   const caps=await page.locator('#capability-list .cap').count();
+   await page.locator('[data-tab="plugins"]').click();
+   await page.waitForFunction(()=>document.querySelectorAll('#plugin-results .req').length===398,{},{timeout:25000});
+   const pluginCount=await page.locator('#plugin-results .req').count();
+   await page.locator('#plugin-search').fill('dsh-plugin-manager');
+   const pluginSearch=await page.locator('#plugin-results .req').count();
+   await page.locator('#plugin-search').fill('');
+   await page.locator('#plugin-filter').selectOption('experimental');
+   const experimentalCount=await page.locator('#plugin-results .req').count();
+   await page.locator('#plugin-filter').selectOption('live-host-mount-verified');
+   const mountedCount=await page.locator('#plugin-results .req').count();
+   const liveEvidence=await page.evaluate(async()=>{const r=await fetch('/api/plugins',{headers:{Authorization:'Bearer '+sessionStorage.getItem('s2-control-token')}});return (await r.json()).liveEvidence;});
+   const liveMappingOK=mountedCount===liveEvidence.mappedHostPackages&&(liveEvidence.verified?mountedCount>0:liveEvidence.historical&&mountedCount===0);
+   await page.locator('#plugin-filter').selectOption('experimental');
+   const overflowPlugins=await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth+2);
+   await page.screenshot({path:join(out,viewport.width+'-plugins.png'),timeout:15000});
+   await page.locator('[data-tab="evidence"]').click();
+   const auditText=await page.locator('#evidence').textContent();
+   const a=expected.auditEvidence;
+   const expectedActivation=a.activation.verified?'Verified artifact hashes: '+a.activation.packages+'/3':'Not verified';
+   const expectedBuild=a.activation.supersedesFullBuild?'Historical; full acceptance not rerun':'See build receipt';
+   const evidenceOK=a.available&&auditText.includes(a.focused.passed+' passed / '+a.focused.failed+' failed')&&auditText.includes(expectedActivation)&&auditText.includes(expectedBuild)&&a.pending.every(x=>auditText.includes(x));
+   const evidenceOverflow=await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth+2);
+   await page.screenshot({path:join(out,viewport.width+'-evidence.png'),timeout:10000});
+   await page.locator('[data-tab="history"]').click();
+   await page.waitForFunction(()=>document.querySelector('#history-text').textContent.includes('Individual requirement execution plans'),{},{timeout:10000});
+   const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth+2);
+   const ok=progressMetricsOK&&evidenceOK&&!evidenceOverflow&&liveMappingOK&&usabilityBadges===86&&notReadyMatches&&restrictedMatches&&usabilityDetail&&!planOverflow&&noLeak&&initial===43&&disabled===!expected.actions.launch.enabled&&detailed&&passed===expected.counts.PASS&&actionCount===9&&disabledUpdate&&disabledPromote&&caps===10&&pluginCount===398&&pluginSearch===1&&experimentalCount===59&&!overflowPlugins&&!overflow&&!overflowOps&&errors.length===0;
+   results.push({viewport,ok,progressMetricsOK,progressMetrics,evidenceOK,evidenceOverflow,liveMappingOK,mountedCount,usabilityBadges,notReadyMatches,restrictedMatches,usabilityDetail,planOverflow,noLeak,requirements:initial,launchHeld:disabled,detailed,accepted:passed,actionCount,disabledUpdate,disabledPromote,capabilities:caps,pluginCount,pluginSearch,experimentalCount,overflowPlugins,overflow,overflowOps,errors:errors.length});
+  }catch(e){results.push({viewport,ok:false,error:e.name,errors:errors.length});}
+  finally{await context.close();}
+ }
+}finally{await browser.close();}
+const receipt={at:new Date().toISOString(),results,passed:results.length===2&&results.every(x=>x.ok)};
+writeFileSync(join(out,'receipt.json'),JSON.stringify(receipt,null,2)+'\n',{mode:0o600});
+console.log(JSON.stringify(receipt));process.exitCode=receipt.passed?0:1;

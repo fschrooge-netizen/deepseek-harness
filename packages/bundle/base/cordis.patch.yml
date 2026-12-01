@@ -302,6 +302,7 @@
     - id: tool-fs
       name: '@deepseek-ai/dsh-tool-fs'
       config:
+        readImageCapabilityAware: true
         # Set false to drop the apply_patch tool beside edit.
         applyPatch: false
 
@@ -323,6 +324,10 @@
 
     - id: tool-skill
       name: '@deepseek-ai/dsh-tool-skill'
+      config:
+        catalogDescriptionMaxLength: 240
+        enableSkillSearch: true
+        compactCatalog: true
 
     # CLI app plugins register their entry skill and its pinned upstream files
     # with this Service, which downloads nothing until one registers.
@@ -365,6 +370,9 @@
 
     - id: compaction-basic
       name: '@deepseek-ai/dsh-compaction-basic'
+      config:
+        maxOverflowRetries: progress
+        s2AdaptiveBudget: true
 
     # Human `/compact`: one useful reduction below the automatic threshold. Backend
     # independent, so it follows whichever compaction service this leaf mounts.
@@ -373,6 +381,8 @@
 
     - id: subagent
       name: '@deepseek-ai/dsh-subagent'
+      config:
+        maxDepth: !!js Number(process.env.S2_DELEGATION_DEPTH ?? '1')
 
     - id: agent-team
       name: '@deepseek-ai/dsh-agent-team'
@@ -397,7 +407,7 @@
     - id: tool-subagent-control
       name: '@deepseek-ai/dsh-tool-subagent-control'
       config:
-        interrupt: false
+        interrupt: true
 
     - id: tool-subagent
       name: '@deepseek-ai/dsh-tool-subagent'
@@ -471,6 +481,7 @@
       config:
         thresholds: [3, 5, 8]
         argumentsPreviewChars: 500
+        noProgressLimit: 6 # S2: bounded identical read/search results
 
     # The shared base enables the stable model-facing web_search and web_fetch
     # tools. The Web app disables this host row and composes both tools per agent
@@ -547,6 +558,10 @@
       name: '@deepseek-ai/dsh-agent-loop'
       config:
         agents: []
+        maxOutputContinuations: 1 # S2: no-progress recovery allowance, retain max-tokens evidence
+        s2ProgressRecovery: true # renew allowance after novel committed tool work
+        s2ProjectPolicy: true # S2: canonical workspace memory + turn receipts
+        s2RoutingPolicy: true # S2: bounded verified cloud-only model fallback
 
     # The sandboxed filesystem provider. `cwd` defaults to `process.cwd()`; an
     # overlay can pin another workspace.

@@ -30,8 +30,8 @@ export interface CompactionPolicyConfig {
   maxTokens?: number
   /** Extra attempts after the first compaction when pressure remains above threshold. Defaults to `1`. */
   compactionRetries?: number
-  /** Maximum retries after canonical context overflow; `0` disables recovery. Defaults to `1`. */
-  maxOverflowRetries?: number
+  /** Maximum retries after canonical context overflow; 0 disables recovery; 'progress' retries only after a strictly smaller durable surface. Defaults to 1. */
+  maxOverflowRetries?: number | 'progress'
 }
 
 /** Exact provider/model override merged over the default compaction policy. */
@@ -44,6 +44,8 @@ export interface ModelCompactPolicyConfig extends CompactionPolicyConfig {
 
 /** Basic compaction configuration with an optional exact-target policy table. */
 export interface BasicCompactionConfig extends CompactionPolicyConfig {
+  /** Adapt headroom and summary size to the current route and measured history. */
+  s2AdaptiveBudget?: boolean
   /** Exact provider/model overrides; duplicate targets fail plugin load. */
   modelPolicies?: ModelCompactPolicyConfig[]
   /** Enable automatic step-boundary pressure and overflow-recovery listeners. Defaults to `true`. */
@@ -63,13 +65,14 @@ interface ResolvedPolicyFields {
   readonly summarizationModel: string
   readonly maxTokens: number
   readonly compactionRetries: number
-  readonly maxOverflowRetries: number
+  readonly maxOverflowRetries: number | 'progress'
 }
 
 /** Validated immutable config whose target-specific defaults remain unresolved. */
 export type ResolvedConfig = ResolvedPolicyFields & ResolvedRetention & {
   readonly modelPolicies: readonly Readonly<ModelCompactPolicyConfig>[]
   readonly auto: boolean
+  readonly s2AdaptiveBudget?: boolean
 }
 
 /** Fully merged policy for one routed conversation target, before capacity scaling. */
